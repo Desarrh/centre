@@ -32,6 +32,8 @@ pub enum Event {
     Fin(u32),
     /// résolution ou écran changé (WM_DISPLAYCHANGE)
     Affichage,
+    /// LED : nouvel état du fil OpenRGB
+    Led,
 }
 
 /// Une ligne du menu de l'icône. `id == 0` : séparateur.

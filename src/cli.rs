@@ -12,9 +12,11 @@ use socle::tr;
 
 pub const AIDE: &str = "Centre.exe --scene <jeu|film|dodo|travail>   (deuxième appel : fin de la scène)
 Centre.exe --urgence                     (tout remettre à la normale)
+Centre.exe --quitter                     (fermer le Centre, tout revient à la normale)
 Centre.exe --micro <basculer|couper|activer>
 Centre.exe --hud <basculer|afficher|masquer>
-Centre.exe --onglet <accueil|ecran|son|micro|jeu|affichage|energie|reglages>
+Centre.exe --led <off|on|#RRGGBB|mode:<nom>>
+Centre.exe --onglet <accueil|ecran|son|micro|jeu|affichage|energie|led|reglages>
 Centre.exe --niveau <jour|soir|nuit|grotte|suivant|+5|-5|20>
 Centre.exe --sortie suivante|<nom>   --volume <app|general> <0-100|+5|-5>   --muet <app|general>
 Centre.exe --mode <2560x1440@144|retablir>
@@ -139,6 +141,10 @@ pub fn executer(app: &mut App, args: &[String]) -> (i32, String) {
             ok(String::new())
         }
         (None, "--urgence") => ok(app.urgence()),
+        (None, "--quitter") => {
+            app.out.quit = true;
+            ok(String::new())
+        }
         (None, "--scene") => match app.scenes.trouver(&args[1..].join(" ")) {
             Some(i) => ok(app.basculer_scene(i)),
             None => (1, tr!("Scène inconnue : {s}", s = args[1..].join(" "))),
@@ -164,7 +170,7 @@ pub fn executer(app: &mut App, args: &[String]) -> (i32, String) {
             None => (1, tr!("Commande d'écran invalide").into()),
         },
         _ => {
-            for r in [app.affichage.cli(&args), app.energie.cli(&args), app.micro.cli(&args), app.hud.cli(&args)] {
+            for r in [app.affichage.cli(&args), app.energie.cli(&args), app.micro.cli(&args), app.hud.cli(&args), app.led.cli(&args)] {
                 if let Some(r) = r {
                     return match r {
                         Ok(t) => (0, t),

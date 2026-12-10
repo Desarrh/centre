@@ -3,7 +3,7 @@
 //! Le dessin collecte des actions, appliquées ensuite (convention des apps).
 
 use crate::raccourcis::{self, Act};
-use crate::{affichage, avis, ecran, energie, hud, jeux, micro, scenes, son, tray};
+use crate::{affichage, avis, ecran, energie, hud, jeux, led, micro, scenes, son, tray};
 use egui::{Ui, vec2};
 use serde::{Deserialize, Serialize};
 use socle::icons::{self, Icon, Look};
@@ -27,11 +27,12 @@ pub enum Onglet {
     Jeu,
     Affichage,
     Energie,
+    Led,
     Reglages,
 }
 
 impl Onglet {
-    pub const TOUS: [Onglet; 8] = [Onglet::Accueil, Onglet::Ecran, Onglet::Son, Onglet::Micro, Onglet::Jeu, Onglet::Affichage, Onglet::Energie, Onglet::Reglages];
+    pub const TOUS: [Onglet; 9] = [Onglet::Accueil, Onglet::Ecran, Onglet::Son, Onglet::Micro, Onglet::Jeu, Onglet::Affichage, Onglet::Energie, Onglet::Led, Onglet::Reglages];
     pub fn nom(self) -> &'static str {
         match self {
             Onglet::Accueil => tr!("Accueil"),
@@ -41,6 +42,7 @@ impl Onglet {
             Onglet::Jeu => tr!("Jeu"),
             Onglet::Affichage => tr!("Affichage"),
             Onglet::Energie => tr!("Énergie"),
+            Onglet::Led => tr!("LED"),
             Onglet::Reglages => tr!("Réglages"),
         }
     }
@@ -49,7 +51,7 @@ impl Onglet {
             Onglet::Accueil => Icon::Home,
             Onglet::Ecran => Icon::Sun,
             Onglet::Son => Icon::Volume,
-            Onglet::Micro => return None,
+            Onglet::Micro | Onglet::Led => return None,
             Onglet::Jeu => Icon::Gamepad,
             Onglet::Affichage => Icon::Fullscreen,
             Onglet::Energie => Icon::Bolt,
@@ -65,6 +67,7 @@ impl Onglet {
             Onglet::Jeu => "jeu",
             Onglet::Affichage => "affichage",
             Onglet::Energie => "energie",
+            Onglet::Led => "led",
             Onglet::Reglages => "reglages",
         }
     }
@@ -105,6 +108,7 @@ mod menu {
     pub const MICRO: u32 = 5;
     pub const HUD: u32 = 6;
     pub const MINUTERIE: u32 = 7;
+    pub const LED: u32 = 8;
     pub const NIVEAU: u32 = 100;
     pub const SCENE: u32 = 200;
 }
@@ -118,6 +122,7 @@ pub struct App {
     pub energie: energie::Module,
     pub scenes: scenes::Module,
     pub jeux: jeux::Module,
+    pub led: led::Module,
     pub r: Reglages,
     sale: bool,
     pub pal: Colors,
@@ -170,6 +175,7 @@ impl App {
             energie: energie::Module::new(test),
             scenes: scenes::Module::new(),
             jeux: jeux::Module::new(),
+            led: led::Module::new(test),
             touches: r.raccourcis.iter().map(|(_, t)| t.clone()).collect(),
             r,
             sale: false,
@@ -240,6 +246,7 @@ impl App {
             Act::Hud => self.hud.basculer(),
             Act::Micro => self.micro.basculer(),
             Act::ModeJeu => self.basculer_scene(self.scenes.trouver("jeu")?),
+            Act::Led => self.led.basculer(),
         })
     }
 
@@ -248,7 +255,7 @@ impl App {
         tr!("Raccourci {k} ({a}) déjà pris par une autre app", k = socle::i18n::keys(&t), a = a.nom())
     }
 
-    /// Tout à la normale : écran, résolution, alimentation, micro, scène.
+    /// Tout à la normale : écran, résolution, alimentation, micro, scène, LED.
     pub fn urgence(&mut self) -> String {
         if let Some(i) = self.scenes.active {
             self.basculer_scene(i);
@@ -257,6 +264,7 @@ impl App {
         self.affichage.retablir();
         self.energie.urgence();
         self.micro.urgence();
+        self.led.urgence();
         tr!("Tout est remis à la normale").into()
     }
 
@@ -308,6 +316,10 @@ impl App {
             scenes::vigie(true);
             avant.vigie = true;
         }
+        if let Some(e) = led::Effet::lire(&s.led).ok().flatten() {
+            self.led.effet_scene(Some(e));
+            avant.led = true;
+        }
         self.scenes.avant = avant;
         self.scenes.active = Some(i);
         self.maj_tray();
@@ -340,6 +352,9 @@ impl App {
         if a.vigie {
             scenes::vigie(false);
         }
+        if a.led {
+            self.led.effet_scene(None);
+        }
         self.maj_tray();
     }
 
@@ -349,6 +364,7 @@ impl App {
             menu::SORTIE => self.son.sortie_suivante(),
             menu::MICRO => self.micro.basculer(),
             menu::HUD => self.hud.basculer(),
+            menu::LED => self.led.basculer(),
             menu::MINUTERIE => self.energie.annuler_minuterie()?,
             menu::QUITTER => {
                 self.out.quit = true;
@@ -375,6 +391,7 @@ impl App {
         m.push(tray::Item::new(menu::SORTIE, tr!("Sortie audio suivante")));
         m.push(tray::Item::new(menu::MICRO, tr!("Micro coupé")).coche(self.micro.est_coupe()));
         m.push(tray::Item::new(menu::HUD, tr!("Afficher ou masquer le HUD")));
+        m.push(tray::Item::new(menu::LED, tr!("LED allumées")).coche(self.led.allumees()));
         m.push(tray::Item::sep());
         m.push(tray::Item::new(menu::URGENCE, tr!("Urgence : tout remettre à la normale")));
         m.push(tray::Item::new(menu::QUITTER, tr!("Quitter le Centre")));
@@ -454,6 +471,7 @@ impl App {
             tray::attendre_fin(pid);
         }
         let t = self.son.premier_plan(pid, &exe);
+        self.led.effet_jeu(self.jeux.led(&exe));
         self.ecran.premier_plan(exe, hwnd);
         t
     }
@@ -500,6 +518,9 @@ impl App {
         if t.is_some_and(|d| d > Duration::from_secs(30)) || t.is_none() {
             t = Some(Duration::from_secs(30));
         }
+        // LED : suivent le niveau de l'écran (s'il tombe juste sur un niveau)
+        let n = self.ecran.niveau_actuel().and_then(|i| self.ecran.r.niveaux.get(i)).map(|n| n.nom.clone());
+        self.led.tick(n.as_deref());
         self.maj_tray();
         self.noter_a_retablir();
         t
@@ -514,6 +535,7 @@ impl App {
         self.scenes.flush();
         self.jeux.flush();
         self.hud.flush();
+        self.led.flush();
         if std::mem::take(&mut self.sale) {
             let _ = crate::stockage::sauver("centre", &self.r);
         }
@@ -553,6 +575,7 @@ impl App {
         }
         self.ecran.quitter();
         self.hud.arreter();
+        self.led.quitter();
         let _ = std::fs::remove_file(crate::stockage::dossier().join("a-retablir.json"));
     }
 
@@ -572,6 +595,9 @@ impl App {
         }
         for (id, nom) in self.ecran.commandes() {
             v.push(Command::new(id, nom).group(tr!("Écran")));
+        }
+        for (id, nom) in self.led.commandes() {
+            v.push(Command::new(id, nom).group(tr!("LED")));
         }
         for (a, t) in &self.r.raccourcis {
             if *a != Act::Panneau {
@@ -595,7 +621,7 @@ impl App {
             let t = self.basculer_scene(i);
             return avis::info(t);
         }
-        if let Some(t) = self.ecran.commande_id(id) {
+        if let Some(t) = self.ecran.commande_id(id).or_else(|| self.led.commande_id(id)) {
             return avis::info(t);
         }
         if let Some(a) = id.strip_prefix("act.").and_then(|a| Act::TOUS.into_iter().find(|x| format!("{x:?}") == a)) {
@@ -687,6 +713,7 @@ impl App {
             let ic = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), vec2(20.0, 20.0));
             match o.icone() {
                 Some(i) => icons::paint(ui.painter(), ic, i, c),
+                None if o == Onglet::Led => led_icone(ui.painter(), ic),
                 None => crate::micro_icone(ui.painter(), ic, c, false),
             }
             ui.painter().text(egui::pos2(rect.left() + 44.0, rect.center().y), egui::Align2::LEFT_CENTER, o.nom(), egui::FontId::proportional(15.0), c);
@@ -747,6 +774,7 @@ impl App {
             }
             Onglet::Affichage => self.affichage.ui(ui, pal),
             Onglet::Energie => self.energie.ui(ui, pal),
+            Onglet::Led => self.led.ui(ui, pal, &niveaux),
             Onglet::Reglages => {
                 self.reglages(ui, pal);
                 ui.add_space(12.0);
@@ -861,6 +889,15 @@ impl App {
             if let Some(m) = veille {
                 t = Some(self.energie.minuterie(m));
             }
+            ui.end_row();
+            let allume = self.led.allumees();
+            let mut led = false;
+            carte(ui, Onglet::Led, self.led.resume(), &mut aller, &mut |ui| {
+                led = ui.add(egui::Button::selectable(!allume, if allume { tr!("Tout éteindre") } else { tr!("Rallumer") })).clicked();
+            });
+            if led {
+                t = Some(self.led.basculer());
+            }
         });
         if let Some(t) = t {
             avis::info(t);
@@ -920,6 +957,14 @@ impl App {
     }
 }
 
+/// Icône de l'onglet LED (absente du socle) : trois points rouge, vert, bleu.
+fn led_icone(p: &egui::Painter, r: egui::Rect) {
+    for (i, c) in [egui::Color32::from_rgb(229, 59, 59), egui::Color32::from_rgb(60, 190, 90), egui::Color32::from_rgb(60, 120, 240)].into_iter().enumerate() {
+        let a = std::f32::consts::TAU * i as f32 / 3.0 - std::f32::consts::FRAC_PI_2;
+        p.circle_filled(r.center() + vec2(a.cos(), a.sin()) * r.width() * 0.26, r.width() * 0.2, c);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -958,6 +1003,37 @@ mod tests {
         a.micro.couper(true);
         a.urgence();
         assert!(!a.micro.est_coupe());
+    }
+
+    #[test]
+    fn led_scene_fiche_urgence_et_cli() {
+        let mut a = app();
+        let film = a.scenes.trouver("film").unwrap();
+        a.scenes.r.scenes[film].led = "#102030".into();
+        a.basculer_scene(film);
+        assert_eq!(a.led.scene, Some(led::Effet::Couleur([16, 32, 48])));
+        a.basculer_scene(film);
+        assert_eq!(a.led.scene, None);
+        // fiche par jeu : au premier plan seulement
+        a.jeux.r.fiches = vec![jeux::Fiche { exe: "valorant".into(), led: "mode:Rainbow".into(), ..Default::default() }];
+        a.premier_plan(1, r"C:\Riot\VALORANT.exe".into(), 0);
+        assert_eq!(a.led.jeu, Some(led::Effet::Mode("Rainbow".into())));
+        a.premier_plan(2, r"C:\x\notepad.exe".into(), 0);
+        assert_eq!(a.led.jeu, None);
+        // CLI puis urgence : l'état normal revient
+        let s = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(a.args(&s(&["--led", "off"])).0, 0);
+        assert!(!a.led.allumees());
+        a.urgence();
+        assert!(a.led.allumees());
+        assert_eq!(a.args(&s(&["--led", "vert"])).0, 1);
+        // une scène à LED passe devant un raccourci ; l'urgence tient après le tick suivant
+        a.args(&s(&["--led", "off"]));
+        a.basculer_scene(film);
+        assert!(a.led.allumees(), "la scène prend la main");
+        a.urgence();
+        a.tick();
+        assert_eq!(a.led.effectif().0, a.led.r.normal);
     }
 
     #[test]

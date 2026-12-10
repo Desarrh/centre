@@ -2,7 +2,7 @@
 
 **[⬇ Télécharger Centre.exe / Download Centre.exe](https://github.com/Desarrh/centre/releases/latest/download/Centre.exe)** (Windows 10/11, x64, portable)
 
-All the PC's hardware settings in one Windows app: one exe in the background, one tray icon, one large panel with tabs. Written in Rust (egui, CPU rendering), French and English (hand-written), portable, no admin rights, ~0 % CPU at rest.
+All the PC's hardware settings in one Windows app: one exe in the background, one tray icon, one large panel with tabs. Written in Rust (egui, CPU rendering), French and English (hand-written), portable, no admin rights, ~0 % CPU at rest. The LED tab talks to [OpenRGB](https://openrgb.org)'s SDK server, installed separately.
 
 Centre replaces three earlier apps and keeps their commands working:
 
@@ -14,18 +14,21 @@ Centre replaces three earlier apps and keeps their commands working:
 | **Gaming** | In-game overlay (FPS via ETW, no injection), game mode, per-game profiles | HUD |
 | **Display** | Resolution and refresh rate in one click, or per game | new |
 | **Power** | Power plan per game or scene, sleep timer (in N min, at a time, at the end of the video), keep-awake | new |
+| **LEDs** | Every RGB device OpenRGB sees (motherboard, RAM, GPU, ARGB strips, keyboards, mice) plus Windows Dynamic Lighting: one color, hardware modes, all off, per device; dim red in the evening and off at night with the screen levels | new |
 
-**Scenes** apply several settings at once (Gaming, Movie, Bedtime, Work); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD.
+**Scenes** apply several settings at once (Gaming, Movie, Bedtime, Work); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD, LEDs.
 
 ## Shortcuts (all configurable)
 
-`Ctrl+Alt+C` open/close · `Ctrl+Alt+End` next screen level · `Ctrl+Alt+↑/↓` brighter/dimmer · `Ctrl+Alt+S` next audio output · `Ctrl+Alt+H` HUD · `Ctrl+Alt+M` mic · `Ctrl+Alt+G` game mode · `Ctrl+Alt+Pause` **panic: everything back to normal** · scroll on the tray icon: master volume · `Ctrl+K` command palette · `F1` help.
+`Ctrl+Alt+C` open/close · `Ctrl+Alt+End` next screen level · `Ctrl+Alt+↑/↓` brighter/dimmer · `Ctrl+Alt+S` next audio output · `Ctrl+Alt+H` HUD · `Ctrl+Alt+M` mic · `Ctrl+Alt+G` game mode · `Ctrl+Alt+L` LEDs on/off · `Ctrl+Alt+Pause` **panic: everything back to normal** · scroll on the tray icon: master volume · `Ctrl+K` command palette · `F1` help.
 
 ## Command line
 
 ```
 Centre.exe --scene <jeu|film|dodo|travail>
 Centre.exe --urgence
+Centre.exe --quitter
+Centre.exe --led <off|on|#RRGGBB|mode:<name>>
 Centre.exe --micro <basculer|couper|activer>
 Centre.exe --hud <basculer|afficher|masquer>
 Centre.exe --mode <2560x1440@144|retablir>

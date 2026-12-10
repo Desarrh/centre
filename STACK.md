@@ -1,10 +1,10 @@
 # Centre — stack technique
 
-Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.1.0. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
+Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.2.0. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
 
 ## 1. But et direction
 
-- Remplacer **Pénombre** (luminosité, teinte), **Mixeur** (volume par appli, sortie audio) et **HUD** (overlay en jeu) par une seule appli, et y ajouter ce qui touche au matériel du PC : micro, résolution, alimentation.
+- Remplacer **Pénombre** (luminosité, teinte), **Mixeur** (volume par appli, sortie audio) et **HUD** (overlay en jeu) par une seule appli, et y ajouter ce qui touche au matériel du PC : micro, résolution, alimentation, **éclairage RGB** (v0.2.0, par OpenRGB ; RGB Fusion de Gigabyte n'est plus lancé, voir §7).
 - Demande de l'utilisateur : « regrouper en un seul bloc, une app lançable, en gros sur mon écran, et que ce soit des paramètres différents ».
 - On **réutilise** le code des trois applis (copié avec leur historique de tests), on ne le réécrit pas : `src/ecran/` = Pénombre, `src/son/` = Mixeur, `src/hud/` = HUD.
 - Les anciennes commandes marchent toujours : de petits **relais** `Penombre.exe`, `Mixeur.exe`, `Hud.exe` restent aux anciens chemins (Stream Deck, préfixe `n` du Lanceur, mode Dodo de Tâches).
@@ -19,9 +19,10 @@ Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichag
 | UI | egui 0.37 + winit 0.30, rendu CPU (`softbuffer` + `hdrshot-egui-backend`), comme les autres apps |
 | Socle | `socle` v0.1.7, features `ui`, `settings`, `crash`, `instance`, `update`, `testmode` ; `i18n` (`tr!`) toujours compilé |
 | Win32 | `windows-sys` 0.61 (GDI, DDC/CI `dxva2`, rampe gamma, loupe, `ChangeDisplaySettingsExW`, `powrprof`, ETW, ICMP, PDH, registre, entrée brute) |
-| COM / WinRT | `windows` 0.62 : WASAPI (sessions, `IAudioEndpointVolume` sortie et micros, `IMMNotificationClient`), `IPolicyConfig` (sortie par défaut, non documentée), SMTC (`GlobalSystemMediaTransportControlsSessionManager`) |
+| COM / WinRT | `windows` 0.62 : WASAPI (sessions, `IAudioEndpointVolume` sortie et micros, `IMMNotificationClient`), `IPolicyConfig` (sortie par défaut, non documentée), SMTC (`GlobalSystemMediaTransportControlsSessionManager`), éclairage dynamique (`Windows.Devices.Lights.LampArray`) |
+| LED | client maison du **serveur SDK d'OpenRGB** (TCP 127.0.0.1:6742, protocole 3, ~300 lignes, sans dépendance) ; OpenRGB 1.1 + PawnIO 2.2.0 installés à part (admin), voir §7 |
 | GPU (HUD) | NVML chargé dynamiquement, repli PDH |
-| Langues | Français (source) et anglais écrit à la main : `lang/en.txt` + une table par module (`en-micro`, `en-affichage`, `en-energie`, `en-hud`) |
+| Langues | Français (source) et anglais écrit à la main : `lang/en.txt` + une table par module (`en-micro`, `en-affichage`, `en-energie`, `en-hud`, `en-led`) |
 | Relais | `relais/{penombre,mixeur,hud}` : trois mini-crates (~290 Ko en debug) qui partagent `relais/commun.rs` et gardent le marqueur CLI de l'ancienne appli (`PenombreCli`, `MixeurCli`, `HudCli`) |
 
 Commandes : `cargo build --release` et `cargo test` couvrent Centre et les trois relais (`default-members`) ; tests 3 fois de suite avant une release. Le dépôt utilise le tag `socle` v0.1.8 ; `.cargo/config.toml` (non versionné) le remplace par `../socle` en développement : vérifier que `../socle` est au tag avant une release.
@@ -48,8 +49,11 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 | `src/affichage.rs` | Modes d'affichage (`EnumDisplaySettingsW`, `ChangeDisplaySettingsExW` sans écriture au registre), favoris |
 | `src/energie.rs`, `src/energie/win.rs` | Plans d'alimentation, minuterie de mise en veille (durée, heure, fin de la vidéo par SMTC) avec alerte annulable, anti-veille |
 | `src/hud/` | HUD : `overlay.rs` (fenêtre GDI sur son thread), `etw.rs`, `images.rs`, `capteurs.rs`, `ping.rs`, `jeux.rs`, `reglages.rs` ; `mod.rs` = onglet et commandes |
+| `src/led/` | LED : `mod.rs` (réglages, **état voulu** = normal, niveau de l'écran, scène, jeu, raccourci ; onglet, CLI, Ctrl+K), `sdk.rs` (protocole OpenRGB : lecture des appareils, paquets de mode et de couleurs, faux serveur des tests), `fil.rs` (thread : connexion, reconnexion lente, tâche planifiée, état d'origine de chaque appareil), `lampes.rs` (éclairage dynamique de Windows) |
 
-Écran, son, micros, affichage et énergie sont derrière un trait avec une implémentation réelle (`Win`) et une factice (`Faux`) ; en mode test, ce sont les factices, et le HUD ne démarre pas (pas d'overlay ni d'ETW). Quelques tests lisent le vrai système (WASAPI, plans, modes d'affichage), sans rien changer. Hors test, si WASAPI ou COM échoue au démarrage, le module concerné passe sur un factice vide et un toast rouge le dit.
+Écran, son, micros, affichage et énergie sont derrière un trait avec une implémentation réelle (`Win`) et une factice (`Faux`) ; en mode test, ce sont les factices, et le HUD ne démarre pas (pas d'overlay ni d'ETW). Les LED n'ont pas de factice : en mode test, pas de connexion du tout, sauf à un faux serveur désigné par `CENTRE_OPENRGB=<port>` (les tests unitaires lancent le leur, `sdk::faux`).
+
+**LED** : le Centre calcule un état voulu et le fil `led` l'envoie à OpenRGB, puis le renvoie après chaque reconnexion ou nouvelle liste d'appareils. Priorité : raccourci / CLI / urgence (« forçage », oublié au prochain changement de niveau de l'écran) > jeu au premier plan (fiche) > scène > niveau de l'écran (Normal, Rouge tamisé, Éteint ; défaut : Soir tamisé, Nuit et Grotte éteints) > état normal (couleur, mode ou « laisser OpenRGB »). Avant de changer un appareil, le fil note son état (mode, couleurs) ; quand plus rien n'est voulu pour lui, il le lui rend. OpenRGB ne relit pas les couleurs de certains appareils (ici la RAM Corsair et la carte mère : « Direct, tout noir ») : pour eux, l'état d'origine est inconnu et c'est la dernière couleur choisie dans l'onglet qui revient. Couleur unique : mode Static si l'appareil l'a, sinon Direct ; éteint : mode Off, sinon noir. À la fermeture du Centre, l'état normal revient. Quelques tests lisent le vrai système (WASAPI, plans, modes d'affichage), sans rien changer. Hors test, si WASAPI ou COM échoue au démarrage, le module concerné passe sur un factice vide et un toast rouge le dit.
 
 **Scènes** : activer une scène note l'état d'avant de chaque module touché, puis applique (écran comme un profil global, sortie, micro, notifications, HUD forcé, plan d'alimentation, minuterie, Vigie `--avant-jeu`). Deuxième appui : tout revient. Une seule scène à la fois. Le profil du jeu au premier plan reste prioritaire sur la scène pour l'écran.
 
@@ -61,7 +65,7 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 
 ## 5. Conventions
 
-- Réglages : `%APPDATA%\Centre\{centre,ecran,son,micro,hud,affichage,energie,scenes,jeux}.json`, plus `etat.json` (écran, pour `Penombre.exe --etat`), `centre-etat.json` et `garde.json` (rétroéclairage d'origine pendant l'assombrissement).
+- Réglages : `%APPDATA%\Centre\{centre,ecran,son,micro,hud,affichage,energie,scenes,jeux,led}.json`, plus `etat.json` (écran, pour `Penombre.exe --etat`), `centre-etat.json` et `garde.json` (rétroéclairage d'origine pendant l'assombrissement).
 - Reprise au premier lancement : `%APPDATA%\Penombre\settings.json` → `ecran.json`, `Mixeur` → `son.json`, `HUD` → `hud.json`, et `garde.json` de Pénombre.
 - `a-retablir.json` : plan d'alimentation d'avant, notifications d'avant, résolution changée. Écrit dès que le Centre change l'un d'eux, effacé quand tout est revenu ; au lancement suivant un plantage ou un arrêt brutal, le Centre remet tout et le dit.
 - Instance unique `Centre`, `crash.log`, mise à jour `Desarrh/centre` (asset `windows-x64.zip`), recherchée au plus une fois par 24 h à l'ouverture du panneau.
@@ -69,29 +73,31 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 - Démarrage avec Windows : `HKCU\…\Run\Centre = "<exe>" --demarrage` ; les valeurs `Penombre`, `Mixeur` et `HUD` sont retirées.
 - Mode test (`SOCLE_TEST=1`) : écran, audio, micros, affichage et énergie factices ; ni icône, ni raccourci, ni overlay, ni voyant ; fenêtre invisible. `CENTRE_CAPTURE=x.png` capture puis quitte, `CENTRE_ONGLET=<onglet>` choisit l'onglet. Les tests unitaires écrivent dans un dossier temporaire (jamais `%APPDATA%`).
 - Langue : celle de Windows par défaut (réglage dans l'onglet Réglages ou Ctrl+K).
+- OpenRGB : le Centre ne lance jamais OpenRGB s'il trouve le serveur. Si rien n'écoute sur le port : service « OpenRGB » qui démarre → essais toutes les 3 s ; service qui tourne, ou `OpenRGB.exe` déjà lancé → rien (essai dans 60 s) ; sinon il lance la tâche `Centre OpenRGB` (`schtasks /run`, au plus une fois par 10 min) puis réessaie toutes les 3 s pendant 90 s. Un serveur qui répond mal ne déclenche pas la tâche. Sans serveur, le fil dort entre deux essais (60 s) ; la liste des lampes de Windows n'est relue qu'au bouton « Relire ». Seules les demandes qui changent sont écrites ; à la fermeture, le Centre attend qu'OpenRGB les ait traitées (au plus ~1 s par appareil).
 
 ## 6. Fonctionnalités
 
-- **Panneau** : 8 onglets (Ctrl+1…8), palette Ctrl+K, aide F1, Échap ou clic ailleurs pour fermer, thème, langue (français, anglais).
-- **Icône** : clic = panneau, molette = volume général, clic droit = niveaux d'écran, scènes, sortie suivante, micro, HUD, urgence, quitter. Infobulle : écran, son, scène, micro.
-- **Raccourcis globaux** (réglables, onglet Réglages) : Ctrl+Alt+C panneau, Ctrl+Alt+Fin / ↑ / ↓ écran, Ctrl+Alt+S sortie, Ctrl+Alt+H HUD, Ctrl+Alt+M micro, Ctrl+Alt+G mode jeu, Ctrl+Alt+Pause **urgence globale** (écran remis aussitôt sur le thread de l'icône, puis résolution, alimentation, micro, scène).
+- **Panneau** : 9 onglets (Ctrl+1…9), palette Ctrl+K, aide F1, Échap ou clic ailleurs pour fermer, thème, langue (français, anglais).
+- **Icône** : clic = panneau, molette = volume général, clic droit = niveaux d'écran, scènes, sortie suivante, micro, HUD, LED allumées, urgence, quitter. Infobulle : écran, son, scène, micro.
+- **Raccourcis globaux** (réglables, onglet Réglages) : Ctrl+Alt+C panneau, Ctrl+Alt+Fin / ↑ / ↓ écran, Ctrl+Alt+S sortie, Ctrl+Alt+H HUD, Ctrl+Alt+M micro, Ctrl+Alt+G mode jeu, Ctrl+Alt+L LED allumées / éteintes, Ctrl+Alt+Pause **urgence globale** (écran remis aussitôt sur le thread de l'icône, puis résolution, alimentation, micro, scène, LED dans leur état normal).
 - **Écran** (Pénombre) : niveaux avec aperçu au survol, curseur unique, teintes, zéro bleu, automatique (heures ou coucher du soleil), encore 15 min, pause, noir pur ; **réapplication** de la rampe 3 s après le passage d'un jeu à fiche et à chaque changement d'affichage.
 - **Son** (Mixeur) : sorties, volume général, une ligne par app avec vumètre, mémoire des volumes, **bascule automatique** casque/repli au branchement.
 - **Micro** : tous les micros coupés ensemble, voyant rouge dans un coin, **maintenir pour parler** (touche ou bouton de souris, entrée brute).
 - **Jeu** : mode jeu (scène Jeu), HUD (réglages de l'ancien menu), fiches par jeu.
 - **Affichage** : mode actuel, favoris en un clic, tous les modes ; changement pour la session (pas au registre), rétabli par « Rétablir », l'urgence, la fin du jeu ou la sortie du Centre.
 - **Énergie** : plans (alias français/anglais), minuterie de veille (durée, heure, fin de la vidéo par SMTC) avec alerte annulable 60 s avant, anti-veille (durée, jusqu'à l'arrêt, tant qu'un exe tourne, écran allumé en option).
-- **Scènes** : Jeu (écran éclairé, notifications coupées, HUD, Vigie), Film (Soir, notifications coupées), Dodo (Nuit, veille dans 60 min), Travail (écran normal) ; modifiables.
+- **LED** : liste des appareils (OpenRGB et éclairage dynamique de Windows) avec leurs zones et leur mode actuel ; une couleur partout ; modes matériels proposés par au moins un appareil ; tout éteindre ; couleur, mode ou « éteint » par appareil ; lien avec chaque niveau de l'écran ; « laisser OpenRGB ». CLI `--led off|on|#RRGGBB|mode:<nom>`, commandes Ctrl+K, champ « LED » des scènes et des fiches par jeu (même syntaxe).
+- **Scènes** : Jeu (écran éclairé, notifications coupées, HUD, Vigie), Film (Soir, notifications coupées), Dodo (Nuit, veille dans 60 min), Travail (écran normal) ; modifiables (dont les LED).
 
 Mesures (release, mode test invisible, 10/12/2026) :
 
 | Mesure | Valeur |
 |---|---|
-| Exe | 7,2 Mo ; relais 245 Ko chacun |
+| Exe | 8,0 Mo (v0.2.0) ; relais 245 Ko chacun |
 | Démarrage + 8 images + capture PNG (la fenêtre est utilisable avant) | 464 ms |
-| RAM privée / ensemble de travail (panneau ouvert) | 20,1 Mo / 35,6 Mo |
-| Temps CPU consommé en 20 s, panneau ouvert sur l'Accueil, mode test (sans HUD) | 0 ms |
-| Tests | 66, sur matériel factice (+ lectures seules : WASAPI, plans, modes d'affichage) |
+| RAM privée / ensemble de travail (panneau ouvert) | 20,1 Mo / 35,6 Mo (v0.2.0, connecté au faux OpenRGB : 21,3 Mo privés, 11 threads) |
+| Temps CPU consommé en 20 s, panneau ouvert sur l'Accueil, mode test (sans HUD) | 0 ms (v0.2.0 : aussi avec le fil des LED connecté au faux serveur OpenRGB) |
+| Tests | 78, sur matériel factice et faux serveur OpenRGB (+ lectures seules : WASAPI, plans, modes d'affichage) ; `lecture_reelle` (ignoré par défaut) lit la liste du vrai OpenRGB sans rien écrire |
 
 ## 7. Intégrations
 
@@ -102,6 +108,9 @@ Mesures (release, mode test invisible, 10/12/2026) :
 | Tâches (mode Dodo) | `Penombre.exe --niveau nuit` via le relais |
 | Vigie | scène Jeu : `Vigie.exe --avant-jeu` / `--apres-jeu` si Vigie est là |
 | Ultimate | le HUD lit sa bibliothèque pour reconnaître les jeux |
+| OpenRGB 1.1 | serveur SDK sur 127.0.0.1:6742 ; installé le 10/12/2026 depuis codeberg.org/OpenRGB (MSI `OpenRGB_1.1_Windows_64_8e16de2.msi`, aucun SHA-256 publié, calculé : `a4ce48a5…549caa`), à la place de la 0.9 (MSI). L'installeur pose aussi le **service** « OpenRGB » (LocalSystem, automatique), qui sert déjà le SDK. Tâche planifiée `\Centre OpenRGB` : à l'ouverture de session, privilèges les plus élevés, `OpenRGB.exe --server --server-host 127.0.0.1 --noautoconnect`, lançable sans élévation par l'utilisateur |
+| PawnIO 2.2.0 | pilote exigé par OpenRGB 1.1 pour le SMBus (RAM, carte mère) ; installé depuis github.com/namazso/PawnIO.Setup (SHA-256 vérifié contre celui de GitHub) |
+| RGB Fusion (Gigabyte) | fermé le 10/12/2026 (laissé installé, `C:\Program Files (x86)\GIGABYTE\RGBFusion\`). Aucune entrée de démarrage n'a été trouvée à retirer (ni clé Run, ni tâche, ni service, ni raccourci de démarrage ; la tâche `\GCC` de GIGABYTE Control Center était déjà désactivée, laissée telle quelle). **Pour le réactiver** : quitter le Centre ou choisir « Laisser OpenRGB » dans l'onglet LED, arrêter le service OpenRGB (`services.msc`), puis lancer `RGBFusion.exe` en administrateur ; pour qu'il démarre avec Windows, activer l'option de démarrage dans RGB Fusion (ou la tâche `\GCC` dans le Planificateur de tâches). Deux logiciels RGB ensemble se disputent le SMBus |
 
 ## 8. Limites connues
 
@@ -115,6 +124,11 @@ Mesures (release, mode test invisible, 10/12/2026) :
 - Langue par défaut = celle de Windows (ici l'anglais) ; le français se choisit dans Réglages.
 - Commandes transmises à l'instance ouverte : le relais répond « ok » sans connaître le résultat (comme Pénombre avant). Les commandes du son tournent dans le processus appelant (résultat exact).
 - Mode test : le HUD n'a pas de fenêtre, `basculer` y répond toujours « affiché ».
+- **LED non vérifiées sur le vrai matériel** en écriture (règle §0) : tout a été essayé sur un faux serveur. Seul essai réel (10/12/2026, lecture seule) : OpenRGB voit 4 barrettes Corsair Vengeance RGB Pro (SMBus i801 0x58 à 0x5B), la RTX 3070 Ti Zotac (NvAPI I2C 0x49) et la carte mère Z390 AORUS MASTER (USB IT8297 : en-têtes D_LED1 et D_LED2 à 0 LED tant que leur taille n'est pas réglée dans OpenRGB, « Resize »). Aucun clavier ni souris (VID 320F, 3554, 25A7) : ni OpenRGB 1.1, ni l'éclairage dynamique de Windows (0 appareil).
+- Service OpenRGB **et** tâche planifiée : à l'ouverture de session, la tâche lance un deuxième OpenRGB qui détecte le matériel en même temps que le service, puis s'arrête (port déjà pris). À régler en administrateur : garder le service et retirer le déclencheur « ouverture de session » de la tâche (elle reste un recours que le Centre lance si le service est arrêté), ou garder la tâche et mettre le service en Manuel. Le Centre, lui, ne lance jamais la tâche quand le service tourne ou démarre.
+- iCUE (Corsair), SignalRGB et FireStorm (Zotac) restent installés et peuvent aussi écrire sur la RAM ou la carte graphique : s'ils tournent, les couleurs peuvent se battre.
+- Éclairage dynamique de Windows : Windows ne donne la main qu'à l'appli au premier plan, ou à celle choisie dans Paramètres > Personnalisation > Éclairage dynamique.
+- Après un plantage du Centre ou un arrêt de Windows, les LED restent dans leur dernier état ; elles suivent de nouveau le Centre au lancement suivant (l'état d'origine noté avant est perdu, il n'est qu'en mémoire).
 
 ## 9. Pistes (à valider)
 

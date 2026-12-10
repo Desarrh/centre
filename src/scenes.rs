@@ -30,11 +30,13 @@ pub struct Scene {
     pub minuterie: u32,
     /// Vigie `--avant-jeu` / `--apres-jeu`
     pub vigie: bool,
+    /// LED : `off`, `#RRGGBB`, `mode:<nom>` ; vide = ne rien changer
+    pub led: String,
 }
 
 impl Default for Scene {
     fn default() -> Self {
-        Scene { id: String::new(), nom: String::new(), ecran: Action::Garder, sortie: String::new(), notifications: false, hud: false, energie: String::new(), micro: false, minuterie: 0, vigie: false }
+        Scene { id: String::new(), nom: String::new(), ecran: Action::Garder, sortie: String::new(), notifications: false, hud: false, energie: String::new(), micro: false, minuterie: 0, vigie: false, led: String::new() }
     }
 }
 
@@ -69,6 +71,7 @@ pub struct Avant {
     pub hud: bool,
     pub vigie: bool,
     pub minuterie: bool,
+    pub led: bool,
 }
 
 pub struct Module {
@@ -132,6 +135,8 @@ impl Module {
                         ui.label(egui::RichText::new(tr!("(0 : désactivée)")).color(pal.muted).size(12.0));
                     });
                     ui.end_row();
+                    sale |= champ_led(ui, pal, &mut s.led);
+                    ui.end_row();
                 });
                 ui.horizontal_wrapped(|ui| {
                     sale |= ui.checkbox(&mut s.notifications, tr!("Notifications coupées")).changed();
@@ -154,6 +159,20 @@ pub fn action_nom(a: &Action) -> String {
         Action::Eclairer => tr!("Éclairer (teinte gardée)").into(),
         Action::Niveau(n) => crate::ecran::panneau::nom_niveau(n).into(),
     }
+}
+
+/// Champ « LED » (scènes, fiches) : vérifié à la sortie du champ. Renvoie vrai si changé.
+pub fn champ_led(ui: &mut egui::Ui, pal: &Colors, v: &mut String) -> bool {
+    ui.label(egui::RichText::new(tr!("LED")).color(pal.muted));
+    let r = ui.add(egui::TextEdit::singleline(v).desired_width(220.0).hint_text("off, #FF0000, mode:Rainbow"));
+    if !r.lost_focus() {
+        return false;
+    }
+    match crate::led::Effet::lire(v) {
+        Ok(e) => *v = e.map(|e| e.texte()).unwrap_or_default(),
+        Err(e) => crate::avis::erreur(e),
+    }
+    true
 }
 
 /// Liste déroulante « ne rien changer » + choix. Renvoie vrai si changé.

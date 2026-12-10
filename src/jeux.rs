@@ -33,11 +33,13 @@ pub struct Fiche {
     /// plan d'alimentation (nom), vide = ne rien changer
     pub energie: String,
     pub hud: Hud,
+    /// LED au premier plan : `off`, `#RRGGBB`, `mode:<nom>` ; vide = ne rien changer
+    pub led: String,
 }
 
 impl Default for Fiche {
     fn default() -> Self {
-        Fiche { exe: String::new(), ecran: Action::Garder, plein_ecran: false, son: String::new(), affichage: String::new(), energie: String::new(), hud: Hud::Auto }
+        Fiche { exe: String::new(), ecran: Action::Garder, plein_ecran: false, son: String::new(), affichage: String::new(), energie: String::new(), hud: Hud::Auto, led: String::new() }
     }
 }
 
@@ -154,6 +156,12 @@ impl Module {
         Some(f)
     }
 
+    /// LED de la fiche d'un exe (au premier plan).
+    pub fn led(&self, exe: &str) -> Option<crate::led::Effet> {
+        let k = cle(exe);
+        self.r.fiches.iter().find(|f| f.exe == k).and_then(|f| crate::led::Effet::lire(&f.led).ok().flatten())
+    }
+
     /// Fin d'un processus : ce qu'il faut rétablir, si c'était le jeu en cours.
     pub fn fin(&mut self, pid: u32) -> Option<EnCours> {
         let i = self.en_cours.iter().position(|e| e.pid == pid)?;
@@ -219,6 +227,8 @@ impl Module {
                     ui.end_row();
                     sale |= crate::scenes::choix_texte(ui, pal, tr!("Résolution"), egui::IdSalt::new(("f-mode", i)), &mut f.affichage, modes);
                     sale |= crate::scenes::choix_texte(ui, pal, tr!("Alimentation"), egui::IdSalt::new(("f-plan", i)), &mut f.energie, plans);
+                    sale |= crate::scenes::champ_led(ui, pal, &mut f.led);
+                    ui.end_row();
                     ui.label(egui::RichText::new(tr!("HUD")).color(pal.muted));
                     let mut h = f.hud as usize;
                     if socle::ui::segmented(ui, pal, &mut h, &[(None, tr!("Automatique")), (None, tr!("Toujours")), (None, tr!("Jamais"))]) {

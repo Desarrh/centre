@@ -65,7 +65,7 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 - Reprise au premier lancement : `%APPDATA%\Penombre\settings.json` → `ecran.json`, `Mixeur` → `son.json`, `HUD` → `hud.json`, et `garde.json` de Pénombre.
 - `a-retablir.json` : plan d'alimentation d'avant, notifications d'avant, résolution changée. Écrit dès que le Centre change l'un d'eux, effacé quand tout est revenu ; au lancement suivant un plantage ou un arrêt brutal, le Centre remet tout et le dit.
 - Instance unique `Centre`, `crash.log`, mise à jour `Desarrh/centre` (asset `windows-x64.zip`), recherchée au plus une fois par 24 h à l'ouverture du panneau.
-- Relais : cherchent `<Dev>\centre\dist\Centre.exe` à côté des anciennes applis, ou `CENTRE_EXE` (essais). Vigie : `<Dev>igie\dist\Vigie.exe`, appelée seulement si le fichier existe.
+- Relais : cherchent `<Dev>\centre\dist\Centre.exe` à côté des anciennes applis, ou `CENTRE_EXE` (essais). Vigie : `<Dev>\vigie\dist\Vigie.exe`, appelée seulement si le fichier existe.
 - Démarrage avec Windows : `HKCU\…\Run\Centre = "<exe>" --demarrage` ; les valeurs `Penombre`, `Mixeur` et `HUD` sont retirées.
 - Mode test (`SOCLE_TEST=1`) : écran, audio, micros, affichage et énergie factices ; ni icône, ni raccourci, ni overlay, ni voyant ; fenêtre invisible. `CENTRE_CAPTURE=x.png` capture puis quitte, `CENTRE_ONGLET=<onglet>` choisit l'onglet. Les tests unitaires écrivent dans un dossier temporaire (jamais `%APPDATA%`).
 - Langue : celle de Windows par défaut (réglage dans l'onglet Réglages ou Ctrl+K).

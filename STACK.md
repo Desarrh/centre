@@ -24,7 +24,7 @@ Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichag
 | Langues | Français (source) et anglais écrit à la main : `lang/en.txt` + une table par module (`en-micro`, `en-affichage`, `en-energie`, `en-hud`) |
 | Relais | `relais/{penombre,mixeur,hud}` : trois mini-crates (~290 Ko en debug) qui partagent `relais/commun.rs` et gardent le marqueur CLI de l'ancienne appli (`PenombreCli`, `MixeurCli`, `HudCli`) |
 
-Commandes : `cargo build --release` et `cargo test` couvrent Centre et les trois relais (`default-members`) ; tests 3 fois de suite avant une release. Le dépôt utilise le tag `socle` v0.1.7 ; `.cargo/config.toml` (non versionné) le remplace par `../socle` en développement : vérifier que `../socle` est au tag avant une release.
+Commandes : `cargo build --release` et `cargo test` couvrent Centre et les trois relais (`default-members`) ; tests 3 fois de suite avant une release. Le dépôt utilise le tag `socle` v0.1.8 ; `.cargo/config.toml` (non versionné) le remplace par `../socle` en développement : vérifier que `../socle` est au tag avant une release.
 
 Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Centre + relais), chacun avec son digest SHA-256 (GitHub). Installation : `dist\Centre.exe`, relais copiés à la place de `<Dev>\penombre\dist\Penombre.exe`, `<Dev>\mixeur\dist\Mixeur.exe`, `<Dev>\hud\dist\Hud.exe` (anciens exe gardés à côté, `*.ancien-<heure>.exe`).
 

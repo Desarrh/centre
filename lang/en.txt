@@ -1,0 +1,2 @@
+@nom = English
+# Centre : textes anglais écrits à la main (clé = texte français).

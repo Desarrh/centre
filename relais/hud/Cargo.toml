@@ -1,0 +1,13 @@
+[package]
+name = "relais-hud"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Relais vers le Centre (ancien Hud.exe)"
+
+[[bin]]
+name = "Hud"
+path = "src/main.rs"
+
+[build-dependencies]
+winresource = "0.1.34"

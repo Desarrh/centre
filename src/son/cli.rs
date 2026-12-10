@@ -1,7 +1,7 @@
 //! Commandes sans fenêtre (Stream Deck, Lanceur). Marqueur `MixeurCli` dans la ressource de version.
 
-use crate::audio::Audio;
-use crate::model::*;
+use crate::son::audio::Audio;
+use crate::son::model::*;
 use std::path::Path;
 
 pub const AIDE: &str = "Mixeur.exe --sortie suivante|<nom>
@@ -103,7 +103,7 @@ pub fn etat_json(audio: &dyn Audio) -> Result<serde_json::Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::Faux;
+    use crate::son::audio::Faux;
     use std::path::PathBuf;
 
     fn dossier(nom: &str) -> PathBuf {

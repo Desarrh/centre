@@ -2,7 +2,7 @@
 //! Garde-fou : avant d'assombrir, le rétroéclairage d'origine est noté sur le disque ; au
 //! démarrage suivant (ou par `--urgence`), il est remis et la rampe revient à l'identité.
 
-use crate::model::Rendu;
+use crate::ecran::model::Rendu;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,7 +40,7 @@ impl Ecran for Faux {
 }
 
 fn garde() -> PathBuf {
-    crate::model::dossier().join("garde.json")
+    crate::ecran::model::dossier().join("garde.json")
 }
 
 #[cfg(windows)]
@@ -232,7 +232,7 @@ mod win {
             if !neutre && !self.garde_posee && !self.phys.is_empty() {
                 let v: Vec<u32> = self.phys.iter().map(|p| p.orig).collect();
                 if let Ok(j) = serde_json::to_vec(&v) {
-                    let _ = std::fs::create_dir_all(crate::model::dossier());
+                    let _ = std::fs::create_dir_all(crate::ecran::model::dossier());
                     let _ = socle::paths::write_atomic(&garde(), &j);
                 }
                 self.garde_posee = true;

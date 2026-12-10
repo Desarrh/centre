@@ -1,9 +1,22 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+//! Centre : les réglages du PC en une seule appli (écran, son, micro, jeu, affichage, énergie).
+//! Un seul exe en fond, une icône dans la zone de notification, un grand panneau à onglets.
 
+mod affichage;
 mod app;
+mod avis;
 mod cli;
 mod ecran;
-mod model;
+mod energie;
+#[cfg(test)]
+mod essai;
+mod hud;
+mod jeux;
+mod micro;
+mod raccourcis;
+mod scenes;
+mod son;
+mod stockage;
 mod tray;
 
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
@@ -15,7 +28,34 @@ use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::platform::windows::WindowAttributesExtWindows;
-use winit::window::{Window, WindowId, WindowLevel};
+use winit::window::{Window, WindowId};
+
+/// Tables de traduction (le français est la langue source). Une par module, réunies.
+pub const LANGUES: [(&str, &str); 5] = [
+    ("en", include_str!("../lang/en.txt")),
+    ("en", include_str!("../lang/en-micro.txt")),
+    ("en", include_str!("../lang/en-affichage.txt")),
+    ("en", include_str!("../lang/en-energie.txt")),
+    ("en", include_str!("../lang/en-hud.txt")),
+];
+
+/// Icône du micro (absente du socle) : capsule, arc et pied. `barre` : micro coupé.
+pub fn micro_icone(p: &egui::Painter, r: egui::Rect, c: egui::Color32, barre: bool) {
+    let s = r.width() / 24.0;
+    let pt = |x: f32, y: f32| egui::pos2(r.left() + x * s, r.top() + y * s);
+    let trait_ = egui::Stroke::new(1.8 * s, c);
+    p.rect_stroke(egui::Rect::from_min_max(pt(9.0, 3.0), pt(15.0, 14.0)), egui::CornerRadius::same((3.0 * s) as u8), trait_, egui::StrokeKind::Middle);
+    let arc: Vec<egui::Pos2> = (0..=12).map(|i| {
+        let a = std::f32::consts::PI * i as f32 / 12.0;
+        pt(12.0 - 6.0 * a.cos(), 11.0 + 6.0 * a.sin())
+    }).collect();
+    p.add(egui::Shape::line(arc, trait_));
+    p.line_segment([pt(12.0, 17.0), pt(12.0, 21.0)], trait_);
+    p.line_segment([pt(8.5, 21.0), pt(15.5, 21.0)], trait_);
+    if barre {
+        p.line_segment([pt(4.0, 4.0), pt(20.0, 20.0)], egui::Stroke::new(2.2 * s, c));
+    }
+}
 
 /// Rendu CPU (comme les autres apps) : pas de contexte GPU, ~0 % au repos.
 struct Gfx {
@@ -30,6 +70,7 @@ enum UserEvent {
     RepaintAt(Instant),
     Tray(tray::Event),
     Args(Vec<String>),
+    Veille(son::veille::Signal),
 }
 
 struct Runner {
@@ -37,13 +78,12 @@ struct Runner {
     gfx: Option<Gfx>,
     app: Option<app::App>,
     next_repaint: Option<Instant>,
-    visible: bool,
     start_hidden: bool,
     /// fermée par perte du focus (le clic sur l'icône qui suit ne doit pas la rouvrir)
     cachee_a: Option<Instant>,
-    hauteur: f32,
     frames: u32,
-    /// arguments du lancement (commande CLI à appliquer une fois prêt)
+    textures: Option<egui::TexturesDelta>,
+    /// arguments du lancement (commande à appliquer une fois prêt)
     args: Vec<String>,
 }
 
@@ -56,6 +96,10 @@ fn hwnd_of(w: &Window) -> isize {
 }
 
 impl Runner {
+    fn visible(&self) -> bool {
+        self.app.as_ref().is_some_and(|a| a.visible)
+    }
+
     fn paint(&mut self) {
         let (Some(gfx), Some(app)) = (self.gfx.as_mut(), self.app.as_mut()) else { return };
         let size = gfx.window.inner_size();
@@ -65,21 +109,29 @@ impl Runner {
         let out = self.ctx.run_ui(raw, |ui| app.frame(ui));
         gfx.egui.handle_platform_output(&gfx.window, out.platform_output);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
+        // textures pas encore envoyées (surface indisponible à l'image d'avant) : on les garde
+        let mut delta = self.textures.take().unwrap_or_default();
+        delta.append(out.textures_delta);
         if gfx.surface.resize(w, h).is_err() {
+            self.textures = Some(delta);
             return;
         }
-        let Ok(mut buf) = gfx.surface.buffer_mut() else { return };
+        let Ok(mut buf) = gfx.surface.buffer_mut() else {
+            self.textures = Some(delta);
+            return;
+        };
         buf.fill(app.pal.clear_u32());
         {
             let px: &mut [[u8; 4]] = bytemuck::cast_slice_mut(&mut buf[..]);
             let mut target = BufferMutRef::new(px, w.get() as usize, h.get() as usize);
-            gfx.renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
+            gfx.renderer.render(&mut target, &prims, &delta, out.pixels_per_point);
         }
+        delta.clear();
         let _ = buf.present();
         self.frames += 1;
-        // essais : `PENOMBRE_CAPTURE=fichier.png` avec le mode test → capture PrintWindow puis sortie
+        // essais : `CENTRE_CAPTURE=fichier.png` avec le mode test → capture PrintWindow puis sortie
         if socle::testmode::enabled() {
-            if let Some(f) = std::env::var_os("PENOMBRE_CAPTURE") {
+            if let Some(f) = std::env::var_os("CENTRE_CAPTURE") {
                 if self.frames == 8 {
                     if let Some(g) = &self.gfx {
                         if let Some((w, h, px)) = socle::testmode::capture(hwnd_of(&g.window)) {
@@ -103,22 +155,18 @@ impl Runner {
         if out.hide {
             self.hide();
         }
-        if let Some(h) = out.hauteur {
-            self.hauteur = h;
-            self.placer();
-        }
     }
 
-    /// Taille au contenu et coin bas-droit, au-dessus de l'horloge.
+    /// Centré dans la zone de travail du moniteur principal, sans dépasser.
     fn placer(&self) {
         let Some(g) = &self.gfx else { return };
         let k = g.window.scale_factor();
-        let h = self.hauteur.clamp(120.0, 900.0) as f64;
-        let _ = g.window.request_inner_size(LogicalSize::new(app::LARGEUR as f64, h));
-        let (_, _, r, b) = tray::zone_travail();
-        let m = (12.0 * k) as i32;
-        let (pw, ph) = ((app::LARGEUR as f64 * k) as i32, (h * k) as i32);
-        g.window.set_outer_position(PhysicalPosition::new(r - pw - m, b - ph - m));
+        let (l, t, r, b) = tray::zone_travail();
+        let w = (app::LARGEUR as f64).min((r - l) as f64 / k - 40.0);
+        let h = (app::HAUTEUR as f64).min((b - t) as f64 / k - 40.0);
+        let _ = g.window.request_inner_size(LogicalSize::new(w, h));
+        let (pw, ph) = ((w * k) as i32, (h * k) as i32);
+        g.window.set_outer_position(PhysicalPosition::new(l + (r - l - pw) / 2, t + (b - t - ph) / 2));
     }
 
     fn quit(&mut self) {
@@ -136,14 +184,15 @@ impl Runner {
             }
         }
         if let Some(a) = self.app.as_mut() {
-            a.flush();
+            a.visible = false;
+            a.on_hide();
         }
-        self.visible = false;
     }
 
     fn show(&mut self) {
         let Some(g) = &self.gfx else { return };
         if let Some(a) = self.app.as_mut() {
+            a.visible = true;
             a.on_show();
         }
         self.placer();
@@ -151,12 +200,11 @@ impl Runner {
             g.window.set_visible(true);
             g.window.focus_window();
         }
-        self.visible = true;
         g.window.request_redraw();
     }
 
     fn basculer(&mut self) {
-        if self.visible {
+        if self.visible() {
             self.hide();
         } else if self.cachee_a.is_none_or(|t| t.elapsed() > Duration::from_millis(300)) {
             self.show();
@@ -168,6 +216,38 @@ impl Runner {
             g.window.request_redraw();
         }
     }
+
+    /// Texte pour l'utilisateur : toast dans le panneau s'il est ouvert, sinon près de l'horloge.
+    fn dire(&mut self, t: String) {
+        if t.is_empty() {
+            return;
+        }
+        if self.visible() {
+            avis::info(t);
+        } else {
+            tray::toast(&t);
+        }
+    }
+
+    /// Commande transmise (instance unique) ou reçue au lancement.
+    fn commande(&mut self, args: Vec<String>) {
+        let Some(a) = self.app.as_mut() else { return };
+        let (de, reste) = cli::origine(&args);
+        if args.iter().any(|x| x == "--demarrage") {
+            return;
+        }
+        let commande = cli::est_commande(&reste);
+        let (code, t) = a.args(&args);
+        if code != 0 {
+            avis::erreur(t.clone());
+        }
+        if !commande || (de.is_none() && reste.is_empty()) {
+            self.show();
+        } else {
+            self.dire(t);
+        }
+        self.redraw();
+    }
 }
 
 impl ApplicationHandler<UserEvent> for Runner {
@@ -177,12 +257,11 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
         let test = socle::testmode::enabled();
         let attrs = Window::default_attributes()
-            .with_title("Pénombre")
-            .with_inner_size(LogicalSize::new(app::LARGEUR as f64, 320.0))
+            .with_title("Centre")
+            .with_inner_size(LogicalSize::new(app::LARGEUR as f64, app::HAUTEUR as f64))
             .with_decorations(false)
             .with_resizable(false)
             .with_skip_taskbar(true)
-            .with_window_level(WindowLevel::AlwaysOnTop)
             .with_window_icon(window_icon())
             .with_visible(false)
             .with_active(false);
@@ -194,41 +273,45 @@ impl ApplicationHandler<UserEvent> for Runner {
         let surface = softbuffer::Surface::new(&context, window.clone()).expect("surface");
         let egui = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &*window, Some(window.scale_factor() as f32), None, Some(4096));
         let renderer = EguiSoftwareRender::new(ColorFieldOrder::Bgra);
-        let mut reglages: model::Reglages = socle::settings::load_from(&model::chemin());
-        reglages.migrer();
-        // règle n° 0 : en mode test, jamais le vrai écran
-        let ecran: Box<dyn ecran::Ecran> = if test { Box::new(ecran::Faux::default()) } else { Box::new(ecran::Win::new()) };
-        let mut a = app::App::new(&self.ctx, ecran, reglages);
-        if let Some(msg) = socle::crash::pending("Penombre") {
-            a.toasts.error(msg);
+        let importes = stockage::importer();
+        let mut a = app::App::new(&self.ctx, test);
+        if !importes.is_empty() {
+            avis::ok(socle::tr!("Réglages repris de : {a}", a = importes.join(", ")));
+        }
+        if let Some(msg) = socle::crash::pending_toast("Centre", "Centre") {
+            avis::erreur(msg);
+        }
+        if let Ok(o) = std::env::var("CENTRE_ONGLET") {
+            if let Some(o) = app::Onglet::TOUS.into_iter().find(|x| format!("{x:?}").eq_ignore_ascii_case(&o)) {
+                a.r.onglet = o;
+            }
         }
         if !test {
             tray::autostart(a.r.demarrage_windows);
-            if let Some((exe, h)) = tray::premier_plan_actuel() {
-                a.premier_plan(exe, h);
-            }
-        }
-        let args = std::mem::take(&mut self.args);
-        let cmd = cli::est_commande(&args);
-        if cmd {
-            if let Some(t) = a.args(&args) {
-                tray::toast(&t);
+            if let Some((pid, exe, h)) = tray::premier_plan_actuel() {
+                a.premier_plan(pid, exe, h);
             }
         }
         self.app = Some(a);
         self.gfx = Some(Gfx { window, egui, _context: context, surface, renderer });
         socle::update::confirm_started();
-        if test || !(self.start_hidden || cmd) {
+        let args = std::mem::take(&mut self.args);
+        let rien = args.is_empty();
+        if !rien {
+            self.commande(args);
+        }
+        if test || (rien && !self.start_hidden) {
             self.show();
         }
     }
 
     fn window_event(&mut self, _el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let vis = self.visible();
         let Some(gfx) = self.gfx.as_mut() else { return };
         let resp = gfx.egui.on_window_event(&gfx.window, &event);
         match event {
             WindowEvent::CloseRequested => self.hide(),
-            WindowEvent::Focused(false) if self.visible && !socle::testmode::enabled() => {
+            WindowEvent::Focused(false) if vis && !socle::testmode::enabled() => {
                 self.cachee_a = Some(Instant::now());
                 self.hide();
             }
@@ -245,7 +328,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         let Some(a) = self.app.as_mut() else { return };
         match ev {
             UserEvent::RepaintAt(t) => {
-                if self.visible {
+                if a.visible {
                     if t <= Instant::now() {
                         self.redraw();
                     } else {
@@ -259,40 +342,57 @@ impl ApplicationHandler<UserEvent> for Runner {
                         self.basculer();
                         None
                     }
-                    tray::Event::Molette(n) => Some(a.pas(5 * n)),
-                    tray::Event::Raccourci(0) => Some(a.suivant()),
-                    tray::Event::Raccourci(1) => Some(a.pas(5)),
-                    tray::Event::Raccourci(2) => Some(a.pas(-5)),
-                    tray::Event::Raccourci(_) => Some(a.urgence()),
-                    tray::Event::RaccourciRefuse(i) => Some(format!("Raccourci {} déjà pris par une autre app", tray::RACCOURCIS[i].1)),
-                    tray::Event::Menu(c) => Some(a.commande(c)),
-                    tray::Event::PremierPlan(exe, h) => {
-                        a.premier_plan(exe, h);
+                    tray::Event::Molette(n) => Some(a.son.molette_icone(n)),
+                    tray::Event::Raccourci(i) => {
+                        if a.r.raccourcis.get(i).is_some_and(|(x, _)| *x == raccourcis::Act::Panneau) {
+                            self.basculer();
+                            None
+                        } else {
+                            a.raccourci(i)
+                        }
+                    }
+                    tray::Event::RaccourciRefuse(i) => Some(a.raccourci_refuse(i)),
+                    tray::Event::Parler(bas) => {
+                        a.micro.parler(bas);
                         None
                     }
-                    tray::Event::Quitter => {
-                        self.quit();
+                    tray::Event::Menu(1) => {
+                        self.show();
+                        None
+                    }
+                    tray::Event::Menu(c) => a.menu(c),
+                    tray::Event::PremierPlan(pid, exe, h) => a.premier_plan(pid, exe, h),
+                    tray::Event::Fin(pid) => {
+                        a.fin(pid);
+                        None
+                    }
+                    tray::Event::Affichage => {
+                        a.ecran.reappliquer();
                         None
                     }
                 };
+                if let Some(a) = self.app.as_mut() {
+                    a.maj_tray();
+                }
                 if let Some(t) = t {
-                    tray::toast(&t);
+                    self.dire(t);
                 }
                 self.redraw();
             }
-            UserEvent::Args(args) => {
-                if cli::est_commande(&args) {
-                    if let Some(t) = a.args(&args) {
-                        tray::toast(&t);
+            UserEvent::Veille(s) => {
+                let t = match s {
+                    son::veille::Signal::NouvelleSession => {
+                        a.son.rafraichir();
+                        None
                     }
-                    self.redraw();
-                    return;
+                    son::veille::Signal::Peripheriques => a.son.peripheriques(),
+                };
+                if let Some(t) = t {
+                    self.dire(t);
                 }
-                if args.iter().any(|x| x == "--demarrage") {
-                    return;
-                }
-                self.show();
+                self.redraw();
             }
+            UserEvent::Args(args) => self.commande(args),
         }
     }
 
@@ -303,11 +403,17 @@ impl ApplicationHandler<UserEvent> for Runner {
                 let t = Instant::now() + w;
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
+            // messages déposés hors de l'interface : à montrer
+            if !a.visible {
+                for (_, t) in avis::prendre() {
+                    tray::toast(&t);
+                }
+            }
         }
         if let Some(t) = self.next_repaint {
             if t <= Instant::now() {
                 self.next_repaint = None;
-                if self.visible {
+                if self.visible() {
                     self.redraw();
                 }
             }
@@ -371,10 +477,10 @@ fn relancer_detache(args: &[String]) {
 }
 
 fn main() {
-    socle::crash::install("Penombre", env!("CARGO_PKG_VERSION"));
+    socle::crash::install(stockage::APP, env!("CARGO_PKG_VERSION"));
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let test = socle::testmode::enabled();
-    // relancé par une commande CLI : attendre que la commande ait quitté (elle tenait le mutex)
+    // relancé par une commande : attendre que la commande ait quitté (elle tenait le mutex)
     let detache = args.iter().position(|a| a == "--detache");
     if let Some(i) = detache {
         if let Some(pid) = args.get(i + 1).and_then(|p| p.parse().ok()) {
@@ -386,29 +492,25 @@ fn main() {
         // plantage : écran remis à la normale avant tout
         let avant = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |i| {
-            ecran::urgence();
+            ecran::ecran::urgence();
             avant(i);
         }));
     }
-    if cli::est_commande(&args) {
+    let (de, reste) = cli::origine(&args);
+    let commande = cli::est_commande(&reste);
+    let relais = de.is_some();
+    if commande {
         console();
-        match args[0].as_str() {
-            "--etat" => {
-                println!("{}", cli::etat());
-                return;
+        if let Some((code, texte)) = cli::local(de.as_deref(), &reste, test) {
+            if code == 0 { println!("{texte}") } else { eprintln!("{texte}") }
+            if code == 0 && cli::est_son(de.as_deref(), &reste) && !test {
+                // le Centre ouvert relit les volumes mémorisés
+                let _ = socle::instance::start(stockage::APP, &["--recharger-son".into()]);
             }
-            "--aide-cli" => {
-                println!("{}", cli::AIDE);
-                return;
-            }
-            _ => {}
+            std::process::exit(code);
         }
-        if let Err(e) = cli::parse(&args) {
-            eprintln!("{e}");
-            std::process::exit(1);
-        }
-        if args[0] == "--urgence" && !test {
-            ecran::urgence(); // même si l'instance principale est bloquée
+        if (reste.first().is_some_and(|a| a == "--urgence")) && !test {
+            ecran::ecran::urgence(); // même si l'instance principale est bloquée
         }
     }
     socle::update::rollback_on_panic();
@@ -421,18 +523,20 @@ fn main() {
     if test {
         socle::testmode::low_priority();
     } else {
-        match socle::instance::start("Penombre", &args) {
+        match socle::instance::start(stockage::APP, &args) {
             socle::instance::Start::Forwarded => {
-                if cli::est_commande(&args) {
+                if commande {
                     println!("ok");
                 }
                 return;
             }
-            // une commande sans Pénombre lancé : l'appli démarre à part, la commande rend la main
-            // tout de suite (le Lanceur et le Stream Deck attendent sa fin)
-            socle::instance::Start::Primary(_) if cli::est_commande(&args) && detache.is_none() => {
+            // une commande ou un relais sans Centre lancé : le Centre démarre à part, l'appelant
+            // rend la main tout de suite (le Lanceur et le Stream Deck attendent sa fin)
+            socle::instance::Start::Primary(_) if (commande || relais) && detache.is_none() => {
                 relancer_detache(&args);
-                println!("ok");
+                if commande {
+                    println!("ok");
+                }
                 return;
             }
             socle::instance::Start::Primary(i) => instance = Some(i),
@@ -452,12 +556,18 @@ fn main() {
         tray::start(Box::new(move |e| {
             let _ = p.send_event(UserEvent::Tray(e));
         }));
+        let p = std::sync::Mutex::new(proxy.clone());
+        son::veille::start(move |s| {
+            if let Ok(p) = p.lock() {
+                let _ = p.send_event(UserEvent::Veille(s));
+            }
+        });
     }
     let ctx = egui::Context::default();
     let p2 = proxy.clone();
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, visible: false, start_hidden, cachee_a: None, hauteur: 320.0, frames: 0, args };
+    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, start_hidden, cachee_a: None, frames: 0, textures: None, args };
     let _ = event_loop.run_app(&mut runner);
 }

@@ -366,11 +366,11 @@ impl Reglages {
 }
 
 pub fn dossier() -> PathBuf {
-    std::env::var_os("PENOMBRE_DIR").map(PathBuf::from).unwrap_or_else(|| socle::paths::config_dir("Penombre"))
+    crate::stockage::dossier()
 }
 
 pub fn chemin() -> PathBuf {
-    dossier().join("settings.json")
+    crate::stockage::chemin("ecran")
 }
 
 /// Heure locale, utile au calcul : (epoch en minutes, minute du jour, jour de l'an, décalage UTC).

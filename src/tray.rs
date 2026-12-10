@@ -1,10 +1,11 @@
 //! Zone de notification et tout ce qui vit sur son thread : icône, menu, molette sur l'icône,
-//! raccourcis globaux, app au premier plan (profils), petit toast près de l'horloge.
+//! raccourcis globaux, touche « maintenir pour parler », app au premier plan, changement
+//! d'affichage, fin d'un processus, petit toast près de l'horloge.
 //! Le raccourci d'urgence remet l'écran à la normale ici même, sans attendre l'interface.
 //! Jamais démarré en mode test (règle n° 0).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -19,28 +20,43 @@ pub enum Event {
     Basculer,
     /// crans de molette sur l'icône (+ vers le haut)
     Molette(i32),
-    /// raccourci global (indice dans RACCOURCIS)
+    /// raccourci global (indice dans la liste donnée à `set_raccourcis`)
     Raccourci(usize),
     RaccourciRefuse(usize),
-    Menu(Cmd),
-    /// fenêtre au premier plan : (exe, poignée)
-    PremierPlan(String, isize),
-    Quitter,
+    /// touche « maintenir pour parler » enfoncée / relâchée
+    Parler(bool),
+    Menu(u32),
+    /// fenêtre au premier plan : (pid, chemin de l'exe, poignée)
+    PremierPlan(u32, String, isize),
+    /// un processus surveillé par `attendre_fin` s'est terminé
+    Fin(u32),
+    /// résolution ou écran changé (WM_DISPLAYCHANGE)
+    Affichage,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cmd {
-    Niveau(usize),
-    Report,
-    Pause,
-    Noir,
-    Urgence,
+/// Une ligne du menu de l'icône. `id == 0` : séparateur.
+#[derive(Clone)]
+pub struct Item {
+    pub id: u32,
+    pub texte: String,
+    pub coche: bool,
 }
 
-/// Raccourcis globaux : (Ctrl+Alt, touche, nom). Ordre fixe, utilisé par l'app.
-pub const RACCOURCIS: [(u32, &str); 4] = [(0x23, "Ctrl+Alt+Fin"), (0x26, "Ctrl+Alt+↑"), (0x28, "Ctrl+Alt+↓"), (0x13, "Ctrl+Alt+Pause")];
-pub const URGENCE: usize = 3;
-static NIVEAUX: Mutex<Vec<String>> = Mutex::new(Vec::new());
+impl Item {
+    pub fn new(id: u32, texte: impl Into<String>) -> Self {
+        Item { id, texte: texte.into(), coche: false }
+    }
+    pub fn coche(mut self, c: bool) -> Self {
+        self.coche = c;
+        self
+    }
+    pub fn sep() -> Self {
+        Item { id: 0, texte: String::new(), coche: false }
+    }
+}
+
+/// Raccourci global : (modificateurs MOD_*, touche virtuelle, répétition permise).
+pub type Touche = (u32, u32, bool);
 
 type Sink = Box<dyn Fn(Event) + Send>;
 static SINK: Mutex<Option<Sink>> = Mutex::new(None);
@@ -48,14 +64,21 @@ static HWND_TRAY: AtomicIsize = AtomicIsize::new(0);
 static HWND_TOAST: AtomicIsize = AtomicIsize::new(0);
 static TIP: Mutex<String> = Mutex::new(String::new());
 static TOAST: Mutex<String> = Mutex::new(String::new());
+static MENU: Mutex<Vec<Item>> = Mutex::new(Vec::new());
+static RACCOURCIS: Mutex<Vec<Touche>> = Mutex::new(Vec::new());
+/// indice du raccourci d'urgence (usize::MAX : aucun)
+static URGENCE: AtomicUsize = AtomicUsize::new(usize::MAX);
 static ECOUTE_MOLETTE: AtomicBool = AtomicBool::new(false);
-static DERNIER_PID: AtomicU32 = AtomicU32::new(0);
+/// touche « maintenir pour parler » (0 : aucune) et son état
+static PARLER_VK: AtomicU32 = AtomicU32::new(0);
+static PARLER_BAS: AtomicBool = AtomicBool::new(false);
+static ENREGISTRES: AtomicUsize = AtomicUsize::new(0);
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_SET_TIP: u32 = WM_APP + 2;
 const WM_SET_HOTKEY: u32 = WM_APP + 3;
-const ID_NIVEAU: usize = 100;
 const WM_SHOW_TOAST: u32 = WM_APP + 4;
+const WM_SET_PARLER: u32 = WM_APP + 5;
 
 pub fn send(e: Event) {
     if let Ok(s) = SINK.lock() {
@@ -85,7 +108,7 @@ fn base(hwnd: HWND) -> NOTIFYICONDATAW {
 
 fn tip() -> String {
     let t = TIP.lock().map(|t| t.clone()).unwrap_or_default();
-    if t.is_empty() { "Pénombre".into() } else { t }
+    if t.is_empty() { "Centre".into() } else { t }
 }
 
 fn icon(hwnd: HWND, add: bool) {
@@ -105,32 +128,20 @@ fn icon(hwnd: HWND, add: bool) {
 fn menu(hwnd: HWND) {
     unsafe {
         let m = CreatePopupMenu();
-        AppendMenuW(m, MF_STRING, 1, wide("Ouvrir Pénombre").as_ptr());
-        AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-        for (i, n) in NIVEAUX.lock().map(|n| n.clone()).unwrap_or_default().iter().enumerate() {
-            AppendMenuW(m, MF_STRING, ID_NIVEAU + i, wide(n).as_ptr());
+        for it in MENU.lock().map(|m| m.clone()).unwrap_or_default() {
+            if it.id == 0 {
+                AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+            } else {
+                AppendMenuW(m, MF_STRING | if it.coche { MF_CHECKED } else { 0 }, it.id as usize, wide(&it.texte).as_ptr());
+            }
         }
-        AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(m, MF_STRING, 4, wide("Encore 15 min").as_ptr());
-        AppendMenuW(m, MF_STRING, 5, wide("Pause 1 min").as_ptr());
-        AppendMenuW(m, MF_STRING, 6, wide("Noir pur (écran éteint)").as_ptr());
-        AppendMenuW(m, MF_STRING, 2, wide("Urgence : tout normal\tCtrl+Alt+Pause").as_ptr());
-        AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
-        AppendMenuW(m, MF_STRING, 3, wide("Quitter Pénombre").as_ptr());
         let mut pt = POINT { x: 0, y: 0 };
         GetCursorPos(&mut pt);
         SetForegroundWindow(hwnd); // pour que le menu se ferme au clic à côté
         let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, std::ptr::null());
         DestroyMenu(m);
-        match cmd {
-            1 => send(Event::Basculer),
-            2 => send(Event::Menu(Cmd::Urgence)),
-            3 => send(Event::Quitter),
-            4 => send(Event::Menu(Cmd::Report)),
-            5 => send(Event::Menu(Cmd::Pause)),
-            6 => send(Event::Menu(Cmd::Noir)),
-            c if c as usize >= ID_NIVEAU => send(Event::Menu(Cmd::Niveau(c as usize - ID_NIVEAU))),
-            _ => {}
+        if cmd != 0 {
+            send(Event::Menu(cmd as u32));
         }
     }
 }
@@ -149,13 +160,34 @@ fn sur_icone(hwnd: HWND) -> bool {
     }
 }
 
-/// Souris brute écoutée seulement pendant le survol de l'icône (CPU nul sinon).
-fn ecouter_molette(hwnd: HWND, on: bool) {
-    if ECOUTE_MOLETTE.swap(on, Ordering::Relaxed) == on {
-        return;
+/// Boutons de souris acceptés pour « maintenir pour parler » (VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2).
+fn vk_souris(vk: u32) -> bool {
+    matches!(vk, 4..=6)
+}
+
+/// Entrée brute (sans crochet ni entrée simulée) : la souris seulement pendant le survol de
+/// l'icône ou si la touche « parler » est un bouton de souris ; le clavier seulement si la
+/// touche « parler » est une touche du clavier. CPU nul sinon.
+fn ecouter(hwnd: HWND, molette: bool) {
+    ECOUTE_MOLETTE.store(molette, Ordering::Relaxed);
+    let vk = PARLER_VK.load(Ordering::Relaxed);
+    let souris = molette || vk_souris(vk);
+    let clavier = vk != 0 && !vk_souris(vk);
+    let voulu = souris as usize | (clavier as usize) << 1;
+    let avant = ENREGISTRES.swap(voulu, Ordering::Relaxed);
+    let dev = |usage: u16, on: bool| RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE }, hwndTarget: if on { hwnd } else { std::ptr::null_mut() } };
+    for (bit, usage) in [(1usize, 2u16), (2, 6)] {
+        if avant & bit != voulu & bit {
+            let rid = dev(usage, voulu & bit != 0);
+            unsafe { RegisterRawInputDevices(&rid, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
+        }
     }
-    let rid = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: if on { RIDEV_INPUTSINK } else { RIDEV_REMOVE }, hwndTarget: if on { hwnd } else { std::ptr::null_mut() } };
-    unsafe { RegisterRawInputDevices(&rid, 1, std::mem::size_of::<RAWINPUTDEVICE>() as u32) };
+}
+
+fn parler(bas: bool) {
+    if PARLER_BAS.swap(bas, Ordering::Relaxed) != bas {
+        send(Event::Parler(bas));
+    }
 }
 
 fn entree_brute(hwnd: HWND, lp: LPARAM) {
@@ -165,14 +197,38 @@ fn entree_brute(hwnd: HWND, lp: LPARAM) {
         if GetRawInputData(lp as HRAWINPUT, RID_INPUT, &mut ri as *mut _ as *mut _, &mut n, std::mem::size_of::<RAWINPUTHEADER>() as u32) == u32::MAX {
             return;
         }
+        let vk = PARLER_VK.load(Ordering::Relaxed);
+        if ri.header.dwType == RIM_TYPEKEYBOARD {
+            let k = ri.data.keyboard;
+            if vk != 0 && k.VKey as u32 == vk {
+                parler(k.Flags as u32 & RI_KEY_BREAK == 0);
+            }
+            return;
+        }
         if ri.header.dwType != RIM_TYPEMOUSE {
             return;
         }
-        if !sur_icone(hwnd) {
-            return ecouter_molette(hwnd, false);
-        }
         let b = ri.data.mouse.Anonymous.Anonymous;
-        if b.usButtonFlags as u32 & RI_MOUSE_WHEEL != 0 {
+        let f = b.usButtonFlags as u32;
+        if vk_souris(vk) {
+            let (bas, haut) = match vk {
+                4 => (RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP),
+                5 => (RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_4_UP),
+                _ => (RI_MOUSE_BUTTON_5_DOWN, RI_MOUSE_BUTTON_5_UP),
+            };
+            if f & bas != 0 {
+                parler(true);
+            } else if f & haut != 0 {
+                parler(false);
+            }
+        }
+        if !ECOUTE_MOLETTE.load(Ordering::Relaxed) {
+            return;
+        }
+        if !sur_icone(hwnd) {
+            return ecouter(hwnd, false);
+        }
+        if f & RI_MOUSE_WHEEL != 0 {
             let d = b.usButtonData as i16 as i32;
             let crans = if d.abs() >= 120 { d / 120 } else { d.signum() };
             send(Event::Molette(crans));
@@ -186,9 +242,8 @@ unsafe extern "system" fn premier_plan(_h: HWINEVENTHOOK, _ev: u32, hwnd: HWND, 
     if pid == 0 {
         return;
     }
-    DERNIER_PID.store(pid, Ordering::Relaxed);
     if let Some(exe) = exe_of(pid) {
-        send(Event::PremierPlan(exe, hwnd as isize));
+        send(Event::PremierPlan(pid, exe, hwnd as isize));
     }
 }
 
@@ -199,7 +254,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             match (lp as u32) & 0xffff {
                 WM_LBUTTONUP => send(Event::Basculer),
                 WM_RBUTTONUP | WM_CONTEXTMENU => menu(hwnd),
-                WM_MOUSEMOVE => ecouter_molette(hwnd, true),
+                WM_MOUSEMOVE => {
+                    if !ECOUTE_MOLETTE.load(Ordering::Relaxed) {
+                        ecouter(hwnd, true);
+                    }
+                }
                 _ => {}
             }
             0
@@ -210,23 +269,31 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_HOTKEY => {
             let i = wp as usize;
-            if i == URGENCE {
-                crate::ecran::urgence(); // même si l'interface est bloquée
+            if i == URGENCE.load(Ordering::Relaxed) {
+                crate::ecran::ecran::urgence(); // même si l'interface est bloquée
             }
             send(Event::Raccourci(i));
             0
         }
         WM_SET_HOTKEY => {
-            for (i, (vk, _)) in RACCOURCIS.iter().enumerate() {
-                unsafe {
-                    UnregisterHotKey(hwnd, i as i32);
-                    // Ctrl+Alt ; répétition permise pour ↑/↓
-                    let m = 1 | 2 | if i == 1 || i == 2 { 0 } else { 0x4000 };
-                    if RegisterHotKey(hwnd, i as i32, m, *vk) == 0 {
-                        send(Event::RaccourciRefuse(i));
-                    }
+            let liste = RACCOURCIS.lock().map(|r| r.clone()).unwrap_or_default();
+            for i in 0..64 {
+                unsafe { UnregisterHotKey(hwnd, i) };
+            }
+            for (i, (m, vk, rep)) in liste.iter().enumerate() {
+                if *vk == 0 {
+                    continue;
+                }
+                let m = m | if *rep { 0 } else { 0x4000 /* MOD_NOREPEAT */ };
+                if unsafe { RegisterHotKey(hwnd, i as i32, m, *vk) } == 0 {
+                    send(Event::RaccourciRefuse(i));
                 }
             }
+            0
+        }
+        WM_SET_PARLER => {
+            PARLER_BAS.store(false, Ordering::Relaxed);
+            ecouter(hwnd, ECOUTE_MOLETTE.load(Ordering::Relaxed));
             0
         }
         WM_SET_TIP => {
@@ -239,6 +306,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_SHOW_TOAST => {
             toast_montrer();
             0
+        }
+        WM_DISPLAYCHANGE => {
+            send(Event::Affichage);
+            unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
         }
         _ => {
             // l'Explorateur a redémarré : remettre l'icône
@@ -338,15 +409,16 @@ pub fn start(sink: Sink) {
         .name("zone-notif".into())
         .spawn(|| unsafe {
             let inst = GetModuleHandleW(std::ptr::null());
-            let class = wide("PenombreZoneNotif");
+            let class = wide("CentreZoneNotif");
             let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class.as_ptr(), ..std::mem::zeroed() };
             RegisterClassW(&wc);
-            // fenêtre jamais affichée (une fenêtre « message-only » ne reçoit pas TaskbarCreated)
-            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Penombre").as_ptr(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
+            // fenêtre jamais affichée (une fenêtre « message-only » ne reçoit ni TaskbarCreated
+            // ni WM_DISPLAYCHANGE)
+            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Centre").as_ptr(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
             if hwnd.is_null() {
                 return;
             }
-            let tclass = wide("PenombreToast");
+            let tclass = wide("CentreToast");
             let wc = WNDCLASSW { lpfnWndProc: Some(toast_proc), hInstance: inst, lpszClassName: tclass.as_ptr(), hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW), ..std::mem::zeroed() };
             RegisterClassW(&wc);
             let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
@@ -358,6 +430,7 @@ pub fn start(sink: Sink) {
             HWND_TRAY.store(hwnd as isize, Ordering::Relaxed);
             icon(hwnd, true);
             PostMessageW(hwnd, WM_SET_HOTKEY, 0, 0);
+            PostMessageW(hwnd, WM_SET_PARLER, 0, 0);
             // app au premier plan : événement système, pas de sondage
             SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(premier_plan), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             let mut msg: MSG = std::mem::zeroed();
@@ -370,10 +443,10 @@ pub fn start(sink: Sink) {
         .ok();
 }
 
-fn post(msg: u32) {
+fn post(msg: u32, wp: usize, lp: isize) {
     let h = HWND_TRAY.load(Ordering::Relaxed);
     if h != 0 {
-        unsafe { PostMessageW(h as HWND, msg, 0, 0) };
+        unsafe { PostMessageW(h as HWND, msg, wp, lp) };
     }
 }
 
@@ -384,7 +457,7 @@ pub fn set_tip(text: &str) {
         }
         *t = text.to_string();
     }
-    post(WM_SET_TIP);
+    post(WM_SET_TIP, 0, 0);
 }
 
 /// Petit toast discret près de l'horloge (sans son, sans focus).
@@ -392,7 +465,42 @@ pub fn toast(text: &str) {
     if let Ok(mut t) = TOAST.lock() {
         *t = text.to_string();
     }
-    post(WM_SHOW_TOAST);
+    post(WM_SHOW_TOAST, 0, 0);
+}
+
+pub fn set_menu(items: Vec<Item>) {
+    if let Ok(mut m) = MENU.lock() {
+        *m = items;
+    }
+}
+
+/// (Ré)enregistre les raccourcis globaux. `urgence` : indice remis à la normale sur ce thread.
+pub fn set_raccourcis(liste: Vec<Touche>, urgence: Option<usize>) {
+    if let Ok(mut r) = RACCOURCIS.lock() {
+        *r = liste;
+    }
+    URGENCE.store(urgence.unwrap_or(usize::MAX), Ordering::Relaxed);
+    post(WM_SET_HOTKEY, 0, 0);
+}
+
+/// Touche « maintenir pour parler » (touche virtuelle, 0 : aucune).
+pub fn set_parler(vk: u32) {
+    PARLER_VK.store(vk, Ordering::Relaxed);
+    post(WM_SET_PARLER, 0, 0);
+}
+
+/// Prévient (`Event::Fin`) quand le processus se termine. Thread endormi, pas de sondage.
+pub fn attendre_fin(pid: u32) {
+    use windows_sys::Win32::System::Threading::{INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
+    let _ = std::thread::Builder::new().name("fin-jeu".into()).spawn(move || unsafe {
+        let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if h.is_null() {
+            return;
+        }
+        WaitForSingleObject(h, INFINITE);
+        CloseHandle(h);
+        send(Event::Fin(pid));
+    });
 }
 
 pub fn stop() {
@@ -402,17 +510,21 @@ pub fn stop() {
     }
 }
 
-/// Démarrage avec Windows : HKCU\…\Run, valeur « Penombre ». Écrit par l'exe lui-même
-/// (lancé via explorer.exe, pour échapper à la virtualisation MSIX).
-pub fn autostart(on: bool) {
+fn cle_run() -> Option<windows_sys::Win32::System::Registry::HKEY> {
     use windows_sys::Win32::System::Registry::*;
     let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    let name = wide("Penombre");
+    let mut h = std::ptr::null_mut();
+    (unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_SET_VALUE, &mut h) } == 0).then_some(h)
+}
+
+/// Démarrage avec Windows : HKCU\…\Run, valeur « Centre ». Écrit par l'exe lui-même
+/// (lancé via explorer.exe, pour échapper à la virtualisation MSIX). Les entrées des anciennes
+/// applis (Pénombre, Mixeur, HUD) sont retirées : le Centre les remplace.
+pub fn autostart(on: bool) {
+    use windows_sys::Win32::System::Registry::*;
+    let Some(h) = cle_run() else { return };
+    let name = wide("Centre");
     unsafe {
-        let mut h = std::ptr::null_mut();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_SET_VALUE, &mut h) != 0 {
-            return;
-        }
         if on {
             if let Ok(exe) = std::env::current_exe() {
                 let v = wide(&format!("\"{}\" --demarrage", exe.display()));
@@ -421,13 +533,10 @@ pub fn autostart(on: bool) {
         } else {
             RegDeleteValueW(h, name.as_ptr());
         }
+        for ancien in ["Penombre", "Mixeur", "HUD"] {
+            RegDeleteValueW(h, wide(ancien).as_ptr());
+        }
         RegCloseKey(h);
-    }
-}
-
-pub fn set_niveaux(n: Vec<String>) {
-    if let Ok(mut v) = NIVEAUX.lock() {
-        *v = n;
     }
 }
 
@@ -462,20 +571,23 @@ pub fn plein_ecran(hwnd: isize) -> bool {
     }
 }
 
-/// Fenêtre au premier plan maintenant : (exe, poignée).
-pub fn premier_plan_actuel() -> Option<(String, isize)> {
+/// Fenêtre au premier plan maintenant : (pid, exe, poignée).
+pub fn premier_plan_actuel() -> Option<(u32, String, isize)> {
     unsafe {
         let h = GetForegroundWindow();
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, &mut pid);
-        Some((exe_of(pid)?, h as isize))
+        Some((pid, exe_of(pid)?, h as isize))
     }
 }
 
 /// Noir pur : Windows éteint l'écran, qui se rallume au moindre mouvement de souris.
 pub fn eteindre_ecran() {
-    let h = HWND_TRAY.load(Ordering::Relaxed);
-    if h != 0 {
-        unsafe { PostMessageW(h as HWND, WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2) };
-    }
+    post(WM_SYSCOMMAND, SC_MONITORPOWER as usize, 2);
+}
+
+/// Clé d'un exe : nom de fichier sans `.exe`, en minuscules (`C:\x\Valorant.exe` → `valorant`).
+pub fn cle(exe: &str) -> String {
+    let nom = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_lowercase();
+    nom.strip_suffix(".exe").unwrap_or(&nom).to_string()
 }

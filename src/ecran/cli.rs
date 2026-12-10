@@ -41,7 +41,7 @@ pub fn parse(args: &[String]) -> Result<Commande, String> {
 
 /// `--etat --json` : dernier état écrit par Pénombre.
 pub fn etat() -> String {
-    std::fs::read_to_string(crate::model::dossier().join("etat.json")).unwrap_or_else(|_| r#"{"lance":false}"#.into())
+    std::fs::read_to_string(crate::ecran::model::dossier().join("etat.json")).unwrap_or_else(|_| r#"{"lance":false}"#.into())
 }
 
 #[cfg(test)]

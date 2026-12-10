@@ -1,48 +1,35 @@
-//! Panneau compact près de l'horloge, et la logique qui décide de l'état de l'écran.
+//! Onglet Écran (ex-Pénombre) et la logique qui décide de l'état de l'écran.
 //! Le dessin collecte des actions, appliquées ensuite (convention des apps).
 
-use crate::ecran::{Ecran, Voie};
-use crate::model::*;
+use crate::avis;
+use crate::ecran::ecran::{Ecran, Voie};
+use crate::ecran::model::*;
 use crate::tray;
 use egui::{Ui, vec2};
-use socle::icons::{self, Icon, Look};
-use socle::theme::{self, Palette as Colors};
-use socle::ui::Command;
+use socle::theme::Palette as Colors;
+use socle::tr;
 use std::time::{Duration, Instant};
 
-pub static UPDATER: socle::update::Updater = socle::update::Updater { repo: "Desarrh/penombre", current: env!("CARGO_PKG_VERSION"), asset_suffix: "windows-x64.zip", exe_name: Some("Penombre.exe") };
-
-pub const LARGEUR: f32 = 380.0;
-
-#[derive(Default)]
-pub struct Out {
-    pub hide: bool,
-    pub quit: bool,
-    pub hauteur: Option<f32>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmd {
+    Niveau(usize),
+    Report,
+    Pause,
+    Noir,
+    Urgence,
 }
 
 enum Act {
     Choisir(Etat),
     Niveau(usize),
-    Cmd(tray::Cmd),
+    Cmd(Cmd),
     Apercu(Option<Etat>),
-    Reglages,
-    Theme,
     Sale,
-    Demarrage(bool),
-    NouveauProfil,
-    SupprimerProfil(usize),
-    Installer,
-    Quitter,
 }
 
-pub struct App {
+pub struct Module {
     pub ecran: Box<dyn Ecran>,
     pub r: Reglages,
-    pub pal: Colors,
-    dark: bool,
-    pub toasts: socle::ui::Toasts,
-    pub out: Out,
     orig: u8,
     voie: Voie,
     dernier: Option<Rendu>,
@@ -50,15 +37,12 @@ pub struct App {
     apercu: Option<Etat>,
     premier: Option<(String, isize)>,
     plein: bool,
-    pub dernier_premier_plan: String,
+    /// action de la scène active (comme un profil valable partout)
+    pub scene: Option<Action>,
+    /// réapplication prévue (un jeu qui démarre remet souvent la rampe à zéro)
+    reappliquer_a: Option<Instant>,
     sale_depuis: Option<Instant>,
     sale: bool,
-    reglages_ouverts: bool,
-    maj: Option<socle::update::Release>,
-    maj_rx: Option<std::sync::mpsc::Receiver<Option<socle::update::Release>>>,
-    bas: f32,
-    palette: socle::ui::Palette,
-    aide: bool,
     hdr: bool,
     cle: Option<u32>,
     etat_ecrit: String,
@@ -87,24 +71,21 @@ pub fn horloge() -> Horloge {
 }
 
 fn texte_position(p: u8) -> String {
-    if p > 100 { format!("Rétroéclairage {} %", p - 100) } else { format!("Luminosité {p} % (rétroéclairage au minimum)") }
+    if p > 100 { tr!("Rétroéclairage {p} %", p = p - 100) } else { tr!("Luminosité {p} % (rétroéclairage au minimum)", p = p) }
 }
 
-impl App {
-    pub fn new(ctx: &egui::Context, ecran: Box<dyn Ecran>, r: Reglages) -> Self {
-        theme::install_fonts(ctx);
-        let dark = r.sombre.unwrap_or(true);
-        let pal = theme::palette(dark);
-        theme::apply(ctx, &pal);
+/// Nom d'un niveau dans la langue affichée (les noms enregistrés restent en français).
+pub fn nom_niveau(n: &str) -> &str {
+    tr!(n)
+}
+
+impl Module {
+    pub fn new(ecran: Box<dyn Ecran>, r: Reglages) -> Self {
         let test = socle::testmode::enabled();
         let orig = ecran.retro_orig().unwrap_or(100);
-        let mut a = App {
+        let mut a = Module {
             ecran,
             r,
-            pal,
-            dark,
-            toasts: Default::default(),
-            out: Out::default(),
             orig,
             voie: Voie::Gamma,
             dernier: None,
@@ -112,20 +93,14 @@ impl App {
             apercu: None,
             premier: None,
             plein: false,
-            dernier_premier_plan: String::new(),
+            scene: None,
+            reappliquer_a: None,
             sale_depuis: None,
             sale: false,
-            reglages_ouverts: test && std::env::var_os("PENOMBRE_REGLAGES").is_some(),
-            maj: None,
-            maj_rx: None,
-            bas: 0.0,
-            palette: Default::default(),
-            aide: false,
-            hdr: !test && crate::ecran::hdr_actif(),
-            cle: if test { Some(256) } else { crate::ecran::cle_gamma() },
+            hdr: !test && crate::ecran::ecran::hdr_actif(),
+            cle: if test { Some(256) } else { crate::ecran::ecran::cle_gamma() },
             etat_ecrit: String::new(),
         };
-        tray::set_niveaux(a.r.niveaux.iter().map(|n| n.nom.clone()).collect());
         a.appliquer();
         a
     }
@@ -148,13 +123,11 @@ impl App {
             (None, Some((fin, rendu, _))) => (fin, rendu),
             (None, None) => (Etat::JOUR, Etat::JOUR.rendu()),
         };
-        if let Some((exe, _)) = &self.premier {
-            if let Some(p) = profil_de(&self.r.profils, exe, self.plein) {
-                if p.action != Action::Garder {
-                    base = avec_profil(base, &p.action, &self.r.niveaux);
-                    rendu = base.rendu();
-                }
-            }
+        // profil du jeu au premier plan, sinon scène active
+        let profil = self.premier.as_ref().and_then(|(exe, _)| profil_de(&self.r.profils, exe, self.plein)).map(|p| p.action.clone()).filter(|a| *a != Action::Garder);
+        if let Some(a) = profil.or_else(|| self.scene.clone()) {
+            base = avec_profil(base, &a, &self.r.niveaux);
+            rendu = base.rendu();
         }
         if let Some(e) = self.apercu {
             rendu = e.rendu();
@@ -174,11 +147,20 @@ impl App {
             if v != self.voie {
                 self.voie = v;
                 if v == Voie::Echec {
-                    self.toasts.error("Impossible de régler l'écran");
+                    avis::erreur(tr!("Impossible de régler l'écran"));
                 }
             }
         }
         self.ecrire_etat(&base, &rendu, cible);
+    }
+
+    /// Réapplique la rampe même si rien n'a changé (un jeu ou un changement d'affichage l'a
+    /// peut-être remise à zéro). Rien à faire si l'écran est normal.
+    pub fn reappliquer(&mut self) {
+        if self.dernier.is_some_and(|r| !r.neutre()) {
+            self.dernier = None;
+            self.appliquer();
+        }
     }
 
     /// `etat.json` pour `--etat --json` (Stream Deck, Lanceur).
@@ -201,15 +183,18 @@ impl App {
             let _ = socle::paths::write_atomic(&dossier().join("etat.json"), j.as_bytes());
             self.etat_ecrit = j;
         }
-        tray::set_tip(&format!("Pénombre — {}", self.resume()));
     }
 
-    fn resume(&mut self) -> String {
+    /// Une ligne : niveau actuel et prochaine bascule.
+    pub fn resume(&mut self) -> String {
         let (base, _, cible) = self.calcul();
-        let nom = self.r.niveaux.iter().find(|n| n.etat == base).map_or_else(|| texte_position(base.position(self.orig)), |n| n.nom.clone());
+        let nom = self.r.niveaux.iter().find(|n| n.etat == base).map_or_else(|| texte_position(base.position(self.orig)), |n| nom_niveau(&n.nom).to_string());
         match (cible, self.r.manuel.is_some()) {
-            (Some(c), false) if c.t < 1.0 => format!("{nom} (transition {} %)", (c.t * 100.0) as u32),
-            (Some(c), m) => format!("{nom}{} · {} à {}", if m { " (manuel)" } else { "" }, self.r.niveaux[c.prochaine.1].nom, heure(c.prochaine.0)),
+            (Some(c), false) if c.t < 1.0 => tr!("{nom} (transition {t} %)", nom = nom, t = (c.t * 100.0) as u32),
+            (Some(c), m) => {
+                let suite = tr!("{niveau} à {h}", niveau = nom_niveau(&self.r.niveaux[c.prochaine.1].nom), h = heure(c.prochaine.0));
+                format!("{nom}{} · {suite}", if m { tr!(" (manuel)") } else { "" })
+            }
             (None, _) => nom,
         }
     }
@@ -228,19 +213,24 @@ impl App {
         self.appliquer();
     }
 
-    fn base(&mut self) -> Etat {
+    pub fn base(&mut self) -> Etat {
         self.calcul().0
     }
 
+    /// Indice du niveau actuel, s'il correspond exactement à un niveau.
+    pub fn niveau_actuel(&mut self) -> Option<usize> {
+        let b = self.base();
+        self.r.niveaux.iter().position(|n| n.etat == b)
+    }
+
     pub fn niveau(&mut self, i: usize) -> String {
-        let Some(n) = self.r.niveaux.get(i).cloned() else { return "Niveau inconnu".into() };
+        let Some(n) = self.r.niveaux.get(i).cloned() else { return tr!("Niveau inconnu").into() };
         self.choisir(n.etat);
-        n.nom
+        nom_niveau(&n.nom).to_string()
     }
 
     pub fn suivant(&mut self) -> String {
-        let b = self.base();
-        let i = self.r.niveaux.iter().position(|n| n.etat == b).map_or(0, |i| (i + 1) % self.r.niveaux.len());
+        let i = self.niveau_actuel().map_or(0, |i| (i + 1) % self.r.niveaux.len());
         self.niveau(i)
     }
 
@@ -252,47 +242,48 @@ impl App {
 
     pub fn urgence(&mut self) -> String {
         self.apercu = None;
+        self.scene = None;
         self.choisir(Etat::JOUR);
         self.dernier = None; // réapplique même si rien n'a changé (l'urgence a pu passer à côté)
         self.appliquer();
-        "Écran remis à la normale".into()
+        tr!("Écran remis à la normale").into()
     }
 
-    pub fn commande(&mut self, c: tray::Cmd) -> String {
+    pub fn commande(&mut self, c: Cmd) -> String {
         match c {
-            tray::Cmd::Niveau(i) => self.niveau(i),
-            tray::Cmd::Urgence => self.urgence(),
-            tray::Cmd::Pause => {
+            Cmd::Niveau(i) => self.niveau(i),
+            Cmd::Urgence => self.urgence(),
+            Cmd::Pause => {
                 self.pause_fin = Some(Instant::now() + Duration::from_secs(60));
                 self.appliquer();
-                "Pause d'une minute".into()
+                tr!("Pause d'une minute").into()
             }
-            tray::Cmd::Report => {
+            Cmd::Report => {
                 let h = horloge();
                 self.r.report = if h.epoch_min < self.r.report_fin { self.r.report + 15 } else { 15 };
                 self.r.report_fin = h.epoch_min + 12 * 60;
                 self.r.manuel = None;
                 self.marquer();
                 self.appliquer();
-                format!("Transition retardée de {} min", self.r.report)
+                tr!("Transition retardée de {n} min", n = self.r.report)
             }
-            tray::Cmd::Noir => {
+            Cmd::Noir => {
                 if !socle::testmode::enabled() {
                     tray::eteindre_ecran();
                 }
-                "Écran éteint : bouge la souris pour le rallumer".into()
+                tr!("Écran éteint : bouge la souris pour le rallumer").into()
             }
         }
     }
 
-    /// Arguments transmis par la CLI (instance unique).
+    /// Arguments de l'ancienne CLI de Pénombre (`--niveau nuit`…).
     pub fn args(&mut self, args: &[String]) -> Option<String> {
-        let c = crate::cli::parse(args).ok()?;
+        let c = crate::ecran::cli::parse(args).ok()?;
         Some(match c {
-            crate::cli::Commande::Niveau(q) => match q.as_str() {
-                "suivant" => self.suivant(),
+            crate::ecran::cli::Commande::Niveau(q) => match q.as_str() {
+                "suivant" | "next" => self.suivant(),
                 q if q.starts_with(['+', '-']) => self.pas(q.parse().ok()?),
-                q => match (trouver_niveau(&self.r.niveaux, q), q.trim_end_matches('%').trim().parse::<u8>()) {
+                q => match (trouver_niveau(&self.r.niveaux, q).or_else(|| self.r.niveaux.iter().position(|n| nom_niveau(&n.nom).to_lowercase() == q)), q.trim_end_matches('%').trim().parse::<u8>()) {
                     (Some(i), _) => self.niveau(i),
                     // un nombre : position du curseur unique (20 = luminosité 20 %)
                     (None, Ok(p)) => {
@@ -303,27 +294,28 @@ impl App {
                     _ => return None,
                 },
             },
-            crate::cli::Commande::Urgence => self.urgence(),
-            crate::cli::Commande::Pause => self.commande(tray::Cmd::Pause),
-            crate::cli::Commande::Noir => self.commande(tray::Cmd::Noir),
-            crate::cli::Commande::Report => self.commande(tray::Cmd::Report),
+            crate::ecran::cli::Commande::Urgence => self.urgence(),
+            crate::ecran::cli::Commande::Pause => self.commande(Cmd::Pause),
+            crate::ecran::cli::Commande::Noir => self.commande(Cmd::Noir),
+            crate::ecran::cli::Commande::Report => self.commande(Cmd::Report),
         })
     }
 
     pub fn premier_plan(&mut self, exe: String, hwnd: isize) {
-        let k = cle_exe(&exe);
-        if k == "penombre" {
+        if cle_exe(&exe) == "centre" {
             return; // notre panneau ne compte pas
         }
-        if !matches!(k.as_str(), "explorer" | "shellexperiencehost" | "searchhost" | "startmenuexperiencehost") {
-            self.dernier_premier_plan = k;
-        }
         self.plein = tray::plein_ecran(hwnd);
+        let jeu = profil_de(&self.r.profils, &exe, true).is_some();
         self.premier = Some((exe, hwnd));
         self.appliquer();
+        if jeu {
+            // les jeux remettent souvent la rampe à zéro en démarrant
+            self.reappliquer_a = Some(Instant::now() + Duration::from_secs(3));
+        }
     }
 
-    /// Réveils : transition en cours, pause, plein écran surveillé, enregistrement.
+    /// Réveils : transition en cours, pause, plein écran surveillé, réapplication, enregistrement.
     pub fn tick(&mut self) -> Option<Duration> {
         // un profil « plein écran » au premier plan : on vérifie chaque seconde (rien sinon)
         let mut reveil = Duration::from_secs(30);
@@ -336,6 +328,14 @@ impl App {
         if let Some(t) = self.pause_fin {
             if t <= Instant::now() {
                 self.pause_fin = None;
+            } else {
+                reveil = reveil.min(t - Instant::now());
+            }
+        }
+        if let Some(t) = self.reappliquer_a {
+            if t <= Instant::now() {
+                self.reappliquer_a = None;
+                self.reappliquer();
             } else {
                 reveil = reveil.min(t - Instant::now());
             }
@@ -365,17 +365,7 @@ impl App {
         self.sale = false;
         self.sale_depuis = None;
         if let Err(e) = socle::settings::save_to(&chemin(), &self.r) {
-            self.toasts.error(format!("Réglages non enregistrés : {e}"));
-        }
-    }
-
-    pub fn on_show(&mut self) {
-        if socle::update::due(0) && self.maj_rx.is_none() && !socle::testmode::enabled() {
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.maj_rx = Some(rx);
-            std::thread::spawn(move || {
-                let _ = tx.send(UPDATER.check().ok().flatten());
-            });
+            avis::erreur(tr!(socle::i18n::txt::REGLAGES_ERREUR, e = e));
         }
     }
 
@@ -386,168 +376,84 @@ impl App {
         let _ = std::fs::remove_file(dossier().join("etat.json"));
     }
 
-    fn statut(&self) -> Option<(String, bool)> {
+    fn statut(&self) -> Option<(&'static str, bool)> {
         Some(match self.voie {
             Voie::Gamma => return None,
-            Voie::Echec => ("Réglage de l'écran impossible".into(), true),
-            Voie::Loupe if self.hdr => ("HDR actif : teinte par la loupe Windows (sans effet en plein écran exclusif)".into(), false),
-            Voie::Loupe if self.cle == Some(256) => ("Clé gamma posée : rouvre ta session Windows pour un réglage plus fin et actif en jeu".into(), false),
-            Voie::Loupe => ("Clé GdiIcmGammaRange absente : repli sur la loupe Windows (sans effet en plein écran exclusif)".into(), false),
+            Voie::Echec => (tr!("Réglage de l'écran impossible"), true),
+            Voie::Loupe if self.hdr => (tr!("HDR actif : teinte par la loupe Windows (sans effet en plein écran exclusif)"), false),
+            Voie::Loupe if self.cle == Some(256) => (tr!("Clé gamma posée : rouvre ta session Windows pour un réglage plus fin et actif en jeu"), false),
+            Voie::Loupe => (tr!("Clé GdiIcmGammaRange absente : repli sur la loupe Windows (sans effet en plein écran exclusif)"), false),
         })
     }
 
-    fn commandes(&self) -> Vec<Command> {
-        let mut v: Vec<Command> = self.r.niveaux.iter().enumerate().map(|(i, n)| Command::new(format!("n{i}"), format!("Niveau : {}", n.nom)).group("Niveaux")).collect();
+    /// Commandes pour la palette Ctrl+K : (identifiant, libellé).
+    pub fn commandes(&self) -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = self.r.niveaux.iter().enumerate().map(|(i, n)| (format!("ecran.n{i}"), tr!("Écran : {n}", n = nom_niveau(&n.nom)))).collect();
         v.extend([
-            Command::new("suivant", "Niveau suivant").keys("Ctrl+Alt+Fin").group("Niveaux"),
-            Command::new("plus", "Plus lumineux (+5)").keys("Ctrl+Alt+↑").group("Niveaux"),
-            Command::new("moins", "Plus sombre (−5)").keys("Ctrl+Alt+↓").group("Niveaux"),
-            Command::new("urgence", "Urgence : tout normal").keys("Ctrl+Alt+Pause").group("Actions"),
-            Command::new("report", "Encore 15 min").group("Actions"),
-            Command::new("pause", "Pause 1 min").group("Actions"),
-            Command::new("noir", "Noir pur (écran éteint)").group("Actions"),
-            Command::new("reglages", "Réglages et profils").group("Fenêtre"),
-            Command::new("theme", "Thème clair / sombre").group("Fenêtre"),
-            Command::new("aide", "Aide").keys("F1").group("Fenêtre"),
-            Command::new("fermer", "Fermer le panneau").keys("Échap").group("Fenêtre"),
-            Command::new("molette", "Molette sur l'icône : ±5").group("Fenêtre").enabled(false),
-            Command::new("quitter", "Quitter Pénombre").group("Fenêtre"),
+            ("ecran.report".into(), tr!("Écran : encore 15 min").into()),
+            ("ecran.pause".into(), tr!("Écran : pause 1 min").into()),
+            ("ecran.noir".into(), tr!("Écran : noir pur (écran éteint)").into()),
         ]);
         v
     }
 
+    pub fn commande_id(&mut self, id: &str) -> Option<String> {
+        Some(match id.strip_prefix("ecran.")? {
+            "report" => self.commande(Cmd::Report),
+            "pause" => self.commande(Cmd::Pause),
+            "noir" => self.commande(Cmd::Noir),
+            n => self.niveau(n.strip_prefix('n')?.parse().ok()?),
+        })
+    }
+
     // --- dessin ----------------------------------------------------------------------------------
 
-    pub fn frame(&mut self, ui: &mut Ui) {
-        if let Some(rx) = &self.maj_rx {
-            if let Ok(r) = rx.try_recv() {
-                self.maj = r;
-            }
-        }
-        let ctx = ui.ctx().clone();
-        let cmds = self.commandes();
-        self.palette.handle_shortcut(&ctx);
-        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
-            self.aide = !self.aide;
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.palette.is_open() && !self.aide {
-            self.out.hide = true;
-        }
+    pub fn ui(&mut self, ui: &mut Ui, pal: &Colors) {
         let mut act = vec![];
-        let pal = self.pal.clone();
-        let haut = ui.cursor().top();
-        egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin::same(10)).show(ui, |ui| {
-            ui.set_width(LARGEUR - 20.0);
-            self.dessiner(ui, &mut act);
-        });
-        let h = ui.min_rect().bottom() - haut;
-        if (h - self.bas).abs() > 0.5 {
-            self.bas = h;
-            self.out.hauteur = Some(h);
-        }
-        if let Some(id) = self.palette.show(&ctx, &pal, &cmds) {
-            match id.as_str() {
-                "suivant" => drop(self.suivant()),
-                "plus" => drop(self.pas(5)),
-                "moins" => drop(self.pas(-5)),
-                "urgence" => act.push(Act::Cmd(tray::Cmd::Urgence)),
-                "report" => act.push(Act::Cmd(tray::Cmd::Report)),
-                "pause" => act.push(Act::Cmd(tray::Cmd::Pause)),
-                "noir" => act.push(Act::Cmd(tray::Cmd::Noir)),
-                "reglages" => act.push(Act::Reglages),
-                "theme" => act.push(Act::Theme),
-                "aide" => self.aide = true,
-                "fermer" => self.out.hide = true,
-                "quitter" => act.push(Act::Quitter),
-                n => {
-                    if let Some(i) = n.strip_prefix('n').and_then(|i| i.parse().ok()) {
-                        act.push(Act::Niveau(i));
-                    }
-                }
-            }
-        }
-        socle::ui::help_window(&ctx, &pal, &mut self.aide, &cmds);
-        self.toasts.ui(ui, &pal);
+        self.dessiner(ui, pal, &mut act);
+        ui.add_space(16.0);
+        self.dessiner_reglages(ui, pal, &mut act);
         for a in act {
-            self.agir(a, &ctx);
+            self.agir(a);
         }
     }
 
-    fn agir(&mut self, a: Act, ctx: &egui::Context) {
+    fn agir(&mut self, a: Act) {
         match a {
             Act::Choisir(e) => self.choisir(e),
             Act::Niveau(i) => drop(self.niveau(i)),
-            Act::Cmd(c) => {
-                let t = self.commande(c);
-                self.toasts.info(t);
-            }
+            Act::Cmd(c) => avis::info(self.commande(c)),
             Act::Apercu(e) => {
                 if self.apercu != e {
                     self.apercu = e;
                     self.appliquer();
                 }
             }
-            Act::Reglages => self.reglages_ouverts = !self.reglages_ouverts,
-            Act::Theme => {
-                self.dark = !self.dark;
-                self.r.sombre = Some(self.dark);
-                self.pal = theme::palette(self.dark);
-                theme::apply(ctx, &self.pal);
-                self.marquer();
-            }
             Act::Sale => {
                 self.marquer();
-                tray::set_niveaux(self.r.niveaux.iter().map(|n| n.nom.clone()).collect());
                 self.appliquer();
             }
-            Act::Demarrage(on) => {
-                self.r.demarrage_windows = on;
-                if !socle::testmode::enabled() {
-                    tray::autostart(on);
-                }
-                self.marquer();
-            }
-            Act::NouveauProfil => {
-                let exe = if self.dernier_premier_plan.is_empty() { "jeu".to_string() } else { self.dernier_premier_plan.clone() };
-                self.r.profils.push(Profil { exe, action: Action::Couper, plein_ecran: false });
-                self.marquer();
-            }
-            Act::SupprimerProfil(i) => {
-                if i < self.r.profils.len() {
-                    self.r.profils.remove(i);
-                    self.marquer();
-                    self.appliquer();
-                }
-            }
-            Act::Installer => {
-                if let Some(m) = self.maj.take() {
-                    self.flush();
-                    match UPDATER.install(&m, &|_| {}).and_then(|exe| socle::update::relaunch(&exe)) {
-                        Ok(()) => self.out.quit = true,
-                        Err(e) => self.toasts.error(format!("Mise à jour : {e}")),
-                    }
-                }
-            }
-            Act::Quitter => self.out.quit = true,
         }
     }
 
-    fn dessiner(&mut self, ui: &mut Ui, act: &mut Vec<Act>) {
-        let pal = self.pal.clone();
-        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+    /// Fin du survol des niveaux (panneau fermé) : plus d'aperçu.
+    pub fn fin_apercu(&mut self) {
+        self.agir(Act::Apercu(None));
+    }
+
+    fn dessiner(&mut self, ui: &mut Ui, pal: &Colors, act: &mut Vec<Act>) {
+        let largeur = ui.available_width().min(720.0);
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let base = self.base();
         let resume = self.resume();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("PÉNOMBRE").size(11.0).color(pal.muted));
-            ui.label(egui::RichText::new(resume).size(12.5).color(pal.text));
-        });
+        ui.label(egui::RichText::new(resume).size(15.0).color(pal.text));
         // niveaux : clic = choisir, survol = aperçu
         let mut survol = None;
         ui.horizontal(|ui| {
             let n = self.r.niveaux.len().max(1) as f32;
-            let w = (LARGEUR - 20.0 - 8.0 * (n - 1.0)) / n;
+            let w = (largeur - 8.0 * (n - 1.0)) / n;
             for (i, niv) in self.r.niveaux.iter().enumerate() {
-                let r = ui.add_sized([w, 30.0], egui::Button::selectable(niv.etat == base, &niv.nom));
+                let r = ui.add_sized([w, 40.0], egui::Button::selectable(niv.etat == base, nom_niveau(&niv.nom)));
                 if r.hovered() {
                     survol = Some(niv.etat);
                 }
@@ -561,7 +467,7 @@ impl App {
         }
         // curseur unique
         let mut p = base.position(self.orig) as f32;
-        ui.spacing_mut().slider_width = LARGEUR - 20.0;
+        ui.spacing_mut().slider_width = largeur;
         let r = ui.add(egui::Slider::new(&mut p, 3.0..=200.0).show_value(false));
         ui.spacing_mut().slider_width = 160.0;
         ui.label(egui::RichText::new(texte_position(p as u8)).size(12.5).color(pal.muted));
@@ -571,66 +477,39 @@ impl App {
         // teinte
         ui.horizontal(|ui| {
             let mut t = Teinte::TOUTES.iter().position(|t| *t == base.teinte).unwrap_or(0);
-            let items: Vec<(Option<Icon>, &str)> = Teinte::TOUTES.iter().map(|t| (None, t.nom())).collect();
-            if socle::ui::segmented(ui, &pal, &mut t, &items) {
+            let items: Vec<(Option<socle::icons::Icon>, &str)> = Teinte::TOUTES.iter().map(|t| (None, tr!(t.nom()))).collect();
+            if socle::ui::segmented(ui, pal, &mut t, &items) {
                 act.push(Act::Choisir(Etat { teinte: Teinte::TOUTES[t], ..base }));
             }
             let mut zb = base.zero_bleu;
-            if ui.checkbox(&mut zb, "Zéro bleu").changed() {
+            if ui.checkbox(&mut zb, tr!("Zéro bleu")).changed() {
                 act.push(Act::Choisir(Etat { zero_bleu: zb, ..base }));
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("Encore 15 min").on_hover_text("Retarde la prochaine bascule automatique").clicked() {
-                act.push(Act::Cmd(tray::Cmd::Report));
+            if ui.button(tr!("Encore 15 min")).on_hover_text(tr!("Retarde la prochaine bascule automatique")).clicked() {
+                act.push(Act::Cmd(Cmd::Report));
             }
-            if ui.button("Pause 1 min").on_hover_text("Couleurs normales une minute, pour juger une image").clicked() {
-                act.push(Act::Cmd(tray::Cmd::Pause));
+            if ui.button(tr!("Pause 1 min")).on_hover_text(tr!("Couleurs normales une minute, pour juger une image")).clicked() {
+                act.push(Act::Cmd(Cmd::Pause));
             }
-            if ui.button("Noir pur").on_hover_text("Éteint l'écran ; la souris le rallume").clicked() {
-                act.push(Act::Cmd(tray::Cmd::Noir));
-            }
-            if ui.button("Urgence").on_hover_text("Tout normal (Ctrl+Alt+Pause)").clicked() {
-                act.push(Act::Cmd(tray::Cmd::Urgence));
+            if ui.button(tr!("Noir pur")).on_hover_text(tr!("Éteint l'écran ; la souris le rallume")).clicked() {
+                act.push(Act::Cmd(Cmd::Noir));
             }
         });
         if let Some((s, err)) = self.statut() {
             ui.label(egui::RichText::new(s).size(12.0).color(if err { pal.del } else { pal.muted }));
         }
-        if self.reglages_ouverts {
-            self.dessiner_reglages(ui, act);
-        }
-        ui.horizontal(|ui| {
-            let look = if self.reglages_ouverts { Look::active(&pal) } else { Look::tool(&pal) };
-            if icons::button(ui, Icon::Settings, 26.0, look, "Réglages et profils").clicked() {
-                act.push(Act::Reglages);
-            }
-            if icons::button(ui, if self.dark { Icon::Sun } else { Icon::Moon }, 26.0, Look::tool(&pal), "Thème clair / sombre").clicked() {
-                act.push(Act::Theme);
-            }
-            if let Some(m) = &self.maj {
-                if ui.small_button(format!("Mettre à jour ({})", m.tag)).clicked() {
-                    act.push(Act::Installer);
-                }
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if icons::button(ui, Icon::Power, 26.0, Look::tool(&pal), "Quitter Pénombre (écran remis à la normale)").clicked() {
-                    act.push(Act::Quitter);
-                }
-                ui.label(egui::RichText::new(format!("v{} · socle {}", env!("CARGO_PKG_VERSION"), socle::VERSION)).size(11.0).color(pal.muted));
-            });
-        });
     }
 
-    fn dessiner_reglages(&mut self, ui: &mut Ui, act: &mut Vec<Act>) {
-        let pal = self.pal.clone();
+    fn dessiner_reglages(&mut self, ui: &mut Ui, pal: &Colors, act: &mut Vec<Act>) {
         let mut sale = false;
-        socle::ui::section_header(ui, &pal, "AUTOMATIQUE");
+        socle::ui::section_header(ui, pal, tr!("AUTOMATIQUE"));
         let a = &mut self.r.auto;
         ui.horizontal(|ui| {
-            sale |= ui.checkbox(&mut a.actif, "Actif").changed();
+            sale |= ui.checkbox(&mut a.actif, tr!("Actif")).changed();
             let mut m = if a.mode == Mode::Soleil { 1 } else { 0 };
-            if socle::ui::segmented(ui, &pal, &mut m, &[(None, "Heure perso"), (None, "Coucher du soleil")]) {
+            if socle::ui::segmented(ui, pal, &mut m, &[(None, tr!("Heure perso")), (None, tr!("Coucher du soleil"))]) {
                 a.mode = if m == 1 { Mode::Soleil } else { Mode::HeurePerso };
                 sale = true;
             }
@@ -642,66 +521,41 @@ impl App {
         };
         ui.horizontal(|ui| {
             if a.mode == Mode::HeurePerso {
-                sale |= champ(ui, &mut a.soir, "Soir");
+                sale |= champ(ui, &mut a.soir, tr!("Soir"));
             }
-            sale |= champ(ui, &mut a.nuit, "Nuit");
+            sale |= champ(ui, &mut a.nuit, tr!("Nuit"));
             if a.mode == Mode::HeurePerso {
-                sale |= champ(ui, &mut a.matin, "Matin");
+                sale |= champ(ui, &mut a.matin, tr!("Matin"));
             }
         });
         if a.mode == Mode::Soleil {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Lat.").color(pal.muted));
+                ui.label(egui::RichText::new(tr!("Lat.")).color(pal.muted));
                 sale |= ui.add(egui::DragValue::new(&mut a.lat).range(-66.0..=66.0).speed(0.05)).changed();
-                ui.label(egui::RichText::new("Long.").color(pal.muted));
+                ui.label(egui::RichText::new(tr!("Long.")).color(pal.muted));
                 sale |= ui.add(egui::DragValue::new(&mut a.lon).range(-180.0..=180.0).speed(0.05)).changed();
-                ui.label(egui::RichText::new("Décalage").color(pal.muted));
+                ui.label(egui::RichText::new(tr!("Décalage")).color(pal.muted));
                 sale |= ui.add(egui::DragValue::new(&mut a.decalage).range(-180..=240).suffix(" min")).changed();
             });
         }
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Transition").color(pal.muted));
+            ui.label(egui::RichText::new(tr!("Transition")).color(pal.muted));
             sale |= ui.add(egui::DragValue::new(&mut a.transition_min).range(0..=120).suffix(" min")).changed();
-            sale |= ui.checkbox(&mut a.tardif, "Encore plus sombre après minuit").changed();
+            sale |= ui.checkbox(&mut a.tardif, tr!("Encore plus sombre après minuit")).changed();
         });
-        socle::ui::section_header(ui, &pal, "JEUX ET APPS (AU PREMIER PLAN)");
-        let noms: Vec<String> = self.r.niveaux.iter().map(|n| n.nom.clone()).collect();
-        for (i, p) in self.r.profils.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                sale |= ui.add(egui::TextEdit::singleline(&mut p.exe).desired_width(76.0)).changed();
-                egui::ComboBox::from_id_salt(("action", i)).selected_text(p.action.nom()).width(130.0).show_ui(ui, |ui| {
-                    let mut choix = vec![Action::Garder, Action::Couper, Action::Eclairer];
-                    choix.extend(noms.iter().map(|n| Action::Niveau(n.clone())));
-                    for c in choix {
-                        let n = c.nom();
-                        sale |= ui.selectable_value(&mut p.action, c, n).changed();
-                    }
-                });
-                sale |= ui.checkbox(&mut p.plein_ecran, "Plein écran").changed();
-                if icons::button(ui, Icon::Trash, 22.0, Look::tool(&pal), "Supprimer").clicked() {
-                    act.push(Act::SupprimerProfil(i));
-                }
-            });
-        }
-        let dernier = if self.dernier_premier_plan.is_empty() { String::new() } else { format!(" ({})", self.dernier_premier_plan) };
-        if ui.button(format!("Ajouter l'app d'avant{dernier}")).clicked() {
-            act.push(Act::NouveauProfil);
-        }
-        socle::ui::section_header(ui, &pal, "NIVEAUX");
+        socle::ui::section_header(ui, pal, tr!("NIVEAUX"));
         for n in self.r.niveaux.iter_mut().skip(1) {
             ui.horizontal(|ui| {
-                ui.add_sized([60.0, 20.0], egui::Label::new(&n.nom));
+                ui.add_sized([80.0, 20.0], egui::Label::new(nom_niveau(&n.nom)));
                 let mut l = (n.etat.lum * 100.0).round();
+                ui.spacing_mut().slider_width = 300.0;
                 if ui.add(egui::Slider::new(&mut l, 3.0..=100.0).suffix(" %")).changed() {
                     n.etat.lum = l / 100.0;
                     sale = true;
                 }
             });
         }
-        let mut d = self.r.demarrage_windows;
-        if ui.checkbox(&mut d, "Démarrer avec Windows").changed() {
-            act.push(Act::Demarrage(d));
-        }
+        ui.label(egui::RichText::new(tr!("Réglages par jeu : onglet Jeu.")).size(12.0).color(pal.muted));
         if sale {
             act.push(Act::Sale);
         }
@@ -711,7 +565,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecran::Faux;
+    use crate::ecran::ecran::Faux;
 
     struct Partage(std::rc::Rc<std::cell::RefCell<Faux>>);
     impl Ecran for Partage {
@@ -723,13 +577,12 @@ mod tests {
         }
     }
 
-    fn app() -> (App, std::rc::Rc<std::cell::RefCell<Faux>>) {
-        let dir = std::env::temp_dir().join(format!("penombre-test-{}-{:?}", std::process::id(), std::thread::current().id()));
-        unsafe { std::env::set_var("PENOMBRE_DIR", &dir) };
+    fn app() -> (Module, std::rc::Rc<std::cell::RefCell<Faux>>) {
+        crate::essai::dossier("ecran");
         let f = std::rc::Rc::new(std::cell::RefCell::new(Faux::default()));
         let mut r = Reglages::default();
         r.auto.actif = false;
-        let a = App::new(&egui::Context::default(), Box::new(Partage(f.clone())), r);
+        let a = Module::new(Box::new(Partage(f.clone())), r);
         (a, f)
     }
 
@@ -761,8 +614,23 @@ mod tests {
         a.plein = false;
         a.appliquer();
         assert!(f.borrow().dernier.unwrap().gain[0] < 0.5);
-        a.commande(tray::Cmd::Pause);
+        a.commande(Cmd::Pause);
         assert!(f.borrow().dernier.unwrap().neutre());
+    }
+
+    #[test]
+    fn scene_et_reapplication() {
+        let (mut a, f) = app();
+        a.niveau(2);
+        a.scene = Some(Action::Couper);
+        a.appliquer();
+        assert!(f.borrow().dernier.unwrap().neutre());
+        a.scene = None;
+        a.appliquer();
+        assert!(!f.borrow().dernier.unwrap().neutre());
+        f.borrow_mut().dernier = None;
+        a.reappliquer();
+        assert!(f.borrow().dernier.is_some());
     }
 
     #[test]

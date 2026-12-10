@@ -1,0 +1,842 @@
+//! Le Centre : grand panneau à onglets qui réunit les modules, et ce qui les lie entre eux
+//! (raccourcis, menu de l'icône, scènes, fiches par jeu, urgence globale).
+//! Le dessin collecte des actions, appliquées ensuite (convention des apps).
+
+use crate::raccourcis::{self, Act};
+use crate::{affichage, avis, ecran, energie, hud, jeux, micro, scenes, son, tray};
+use egui::{Ui, vec2};
+use serde::{Deserialize, Serialize};
+use socle::icons::{self, Icon, Look};
+use socle::theme::{self, Palette as Colors};
+use socle::tr;
+use socle::ui::Command;
+use std::time::Duration;
+
+pub static UPDATER: socle::update::Updater = socle::update::Updater { repo: "Desarrh/centre", current: env!("CARGO_PKG_VERSION"), asset_suffix: "windows-x64.zip", exe_name: Some("Centre.exe") };
+
+pub const LARGEUR: f32 = 1200.0;
+pub const HAUTEUR: f32 = 760.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Onglet {
+    #[default]
+    Accueil,
+    Ecran,
+    Son,
+    Micro,
+    Jeu,
+    Affichage,
+    Energie,
+    Reglages,
+}
+
+impl Onglet {
+    pub const TOUS: [Onglet; 8] = [Onglet::Accueil, Onglet::Ecran, Onglet::Son, Onglet::Micro, Onglet::Jeu, Onglet::Affichage, Onglet::Energie, Onglet::Reglages];
+    pub fn nom(self) -> &'static str {
+        match self {
+            Onglet::Accueil => tr!("Accueil"),
+            Onglet::Ecran => tr!("Écran"),
+            Onglet::Son => tr!("Son"),
+            Onglet::Micro => tr!("Micro"),
+            Onglet::Jeu => tr!("Jeu"),
+            Onglet::Affichage => tr!("Affichage"),
+            Onglet::Energie => tr!("Énergie"),
+            Onglet::Reglages => tr!("Réglages"),
+        }
+    }
+    fn icone(self) -> Option<Icon> {
+        Some(match self {
+            Onglet::Accueil => Icon::Home,
+            Onglet::Ecran => Icon::Sun,
+            Onglet::Son => Icon::Volume,
+            Onglet::Micro => return None,
+            Onglet::Jeu => Icon::Gamepad,
+            Onglet::Affichage => Icon::Fullscreen,
+            Onglet::Energie => Icon::Bolt,
+            Onglet::Reglages => Icon::Settings,
+        })
+    }
+    fn id(self) -> &'static str {
+        match self {
+            Onglet::Accueil => "accueil",
+            Onglet::Ecran => "ecran",
+            Onglet::Son => "son",
+            Onglet::Micro => "micro",
+            Onglet::Jeu => "jeu",
+            Onglet::Affichage => "affichage",
+            Onglet::Energie => "energie",
+            Onglet::Reglages => "reglages",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reglages {
+    pub sombre: Option<bool>,
+    /// "" = langue de Windows
+    pub langue: String,
+    pub onglet: Onglet,
+    pub raccourcis: Vec<(Act, String)>,
+    pub demarrage_windows: bool,
+}
+
+impl Default for Reglages {
+    fn default() -> Self {
+        Reglages { sombre: None, langue: String::new(), onglet: Onglet::Accueil, raccourcis: raccourcis::defauts(), demarrage_windows: true }
+    }
+}
+
+/// Ce que l'app demande à la boucle de fenêtre.
+#[derive(Default)]
+pub struct Out {
+    pub hide: bool,
+    pub quit: bool,
+}
+
+/// Identifiants du menu de l'icône.
+mod menu {
+    pub const OUVRIR: u32 = 1;
+    pub const URGENCE: u32 = 2;
+    pub const QUITTER: u32 = 3;
+    pub const SORTIE: u32 = 4;
+    pub const MICRO: u32 = 5;
+    pub const HUD: u32 = 6;
+    pub const MINUTERIE: u32 = 7;
+    pub const NIVEAU: u32 = 100;
+    pub const SCENE: u32 = 200;
+}
+
+pub struct App {
+    pub ecran: ecran::Module,
+    pub son: son::Module,
+    pub micro: micro::Module,
+    pub hud: hud::Module,
+    pub affichage: affichage::Module,
+    pub energie: energie::Module,
+    pub scenes: scenes::Module,
+    pub jeux: jeux::Module,
+    pub r: Reglages,
+    sale: bool,
+    pub pal: Colors,
+    dark: bool,
+    pub toasts: socle::ui::Toasts,
+    pub out: Out,
+    palette: socle::ui::Palette,
+    aide: bool,
+    maj: Option<socle::update::Release>,
+    maj_rx: Option<std::sync::mpsc::Receiver<Option<socle::update::Release>>>,
+    /// édition des raccourcis (texte en cours)
+    touches: Vec<String>,
+    pub visible: bool,
+    tip: String,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, test: bool) -> Self {
+        let mut r: Reglages = crate::stockage::charger("centre");
+        raccourcis::completer(&mut r.raccourcis);
+        socle::i18n::init(&crate::LANGUES, &r.langue);
+        theme::install_fonts(ctx);
+        let dark = r.sombre.unwrap_or_else(|| theme::system_dark(ctx));
+        let pal = theme::palette(dark);
+        theme::apply(ctx, &pal);
+        // règle n° 0 : en mode test, jamais le vrai écran ni le vrai son
+        let ecran_hw: Box<dyn ecran::ecran::Ecran> = if test { Box::new(ecran::ecran::Faux::default()) } else { Box::new(ecran::ecran::Win::new()) };
+        let mut re: ecran::model::Reglages = socle::settings::load_from(&ecran::model::chemin());
+        re.migrer();
+        let audio: Box<dyn son::audio::Audio> = if test {
+            Box::new(son::audio::Faux::demo())
+        } else {
+            match son::audio::wasapi::Wasapi::new() {
+                Ok(w) => Box::new(w),
+                Err(e) => {
+                    avis::erreur(tr!("Audio indisponible : {e}", e = e));
+                    Box::new(son::audio::Faux::demo())
+                }
+            }
+        };
+        let rs: son::model::Reglages = socle::settings::load_from(&son::model::chemin());
+        let mut a = App {
+            ecran: ecran::Module::new(ecran_hw, re),
+            son: son::Module::new(audio, rs),
+            micro: micro::Module::new(test),
+            hud: hud::Module::new(test),
+            affichage: affichage::Module::new(test),
+            energie: energie::Module::new(test),
+            scenes: scenes::Module::new(),
+            jeux: jeux::Module::new(),
+            touches: r.raccourcis.iter().map(|(_, t)| t.clone()).collect(),
+            r,
+            sale: false,
+            pal,
+            dark,
+            toasts: Default::default(),
+            out: Out::default(),
+            palette: Default::default(),
+            aide: false,
+            maj: None,
+            maj_rx: None,
+            visible: false,
+            tip: String::new(),
+        };
+        a.jeux.importer(&a.ecran.r.profils.clone(), &a.son.moteur.reglages.profils.clone(), &a.hud.r.jeux.clone(), &a.hud.r.exclus.clone());
+        a.distribuer();
+        if !test {
+            a.enregistrer_raccourcis();
+            tray::set_parler(a.micro.touche_parler());
+        }
+        a.maj_tray();
+        a
+    }
+
+    // --- liens entre modules -----------------------------------------------------------------
+
+    /// Fiches par jeu → profils de l'écran et du son, listes du HUD.
+    fn distribuer(&mut self) {
+        let d = self.jeux.deriver();
+        if self.ecran.r.profils != d.ecran {
+            self.ecran.r.profils = d.ecran;
+            self.ecran.appliquer();
+        }
+        self.son.moteur.reglages.profils = d.son;
+        self.hud.set_fiches(d.hud_jeux, d.hud_exclus);
+    }
+
+    pub fn enregistrer_raccourcis(&mut self) {
+        let liste: Vec<tray::Touche> = self.r.raccourcis.iter().map(|(a, t)| raccourcis::parse(t).map_or((0, 0, false), |(m, vk)| (m, vk, a.repete()))).collect();
+        let urgence = self.r.raccourcis.iter().position(|(a, _)| *a == Act::Urgence);
+        tray::set_raccourcis(liste, urgence);
+    }
+
+    /// Action d'un raccourci global. Renvoie le texte du toast.
+    pub fn raccourci(&mut self, i: usize) -> Option<String> {
+        let act = self.r.raccourcis.get(i)?.0;
+        Some(match act {
+            Act::Panneau => return None, // géré par la boucle de fenêtre
+            Act::EcranSuivant => self.ecran.suivant(),
+            Act::EcranPlus => self.ecran.pas(5),
+            Act::EcranMoins => self.ecran.pas(-5),
+            Act::Urgence => self.urgence(),
+            Act::SortieSuivante => self.son.sortie_suivante(),
+            Act::Hud => self.hud.basculer(),
+            Act::Micro => self.micro.basculer(),
+            Act::ModeJeu => self.basculer_scene(self.scenes.trouver("jeu")?),
+        })
+    }
+
+    pub fn raccourci_refuse(&self, i: usize) -> String {
+        let (a, t) = self.r.raccourcis.get(i).cloned().unwrap_or((Act::Panneau, String::new()));
+        tr!("Raccourci {k} ({a}) déjà pris par une autre app", k = socle::i18n::keys(&t), a = a.nom())
+    }
+
+    /// Tout à la normale : écran, résolution, alimentation, micro, scène.
+    pub fn urgence(&mut self) -> String {
+        if let Some(i) = self.scenes.active {
+            self.basculer_scene(i);
+        }
+        self.ecran.urgence();
+        self.affichage.retablir();
+        self.energie.urgence();
+        self.micro.urgence();
+        tr!("Tout est remis à la normale").into()
+    }
+
+    /// Active la scène `i`, ou la désactive si c'est déjà elle. Texte du toast.
+    pub fn basculer_scene(&mut self, i: usize) -> String {
+        let fin = self.scenes.active.take();
+        if let Some(j) = fin {
+            self.fin_scene(j);
+            if j == i {
+                return tr!("Scène {s} terminée", s = self.scenes.nom(i));
+            }
+        }
+        let Some(s) = self.scenes.r.scenes.get(i).cloned() else { return String::new() };
+        let test = socle::testmode::enabled();
+        let mut avant = scenes::Avant::default();
+        if s.ecran != ecran::model::Action::Garder {
+            self.ecran.scene = Some(s.ecran.clone());
+            self.ecran.appliquer();
+        }
+        if !s.sortie.is_empty() {
+            avant.sortie = self.son.sortie_actuelle();
+            if self.son.sortie_nommee(&s.sortie).is_none() {
+                avis::erreur(tr!("Sortie introuvable : {s}", s = s.sortie));
+            }
+        }
+        if s.micro {
+            avant.micro = Some(self.micro.est_coupe());
+            self.micro.couper(true);
+        }
+        if s.notifications && !test {
+            avant.notifications = scenes::notifications::lire();
+            scenes::notifications::ecrire(2);
+        }
+        if s.hud {
+            avant.hud = true;
+            self.hud.forcer(Some(true));
+        }
+        if !s.energie.is_empty() {
+            match self.energie.activer(&s.energie) {
+                Ok(_) => avant.energie = true,
+                Err(e) => avis::erreur(e),
+            }
+        }
+        if s.minuterie > 0 {
+            self.energie.minuterie(s.minuterie);
+            avant.minuterie = true;
+        }
+        if s.vigie {
+            scenes::vigie(true);
+            avant.vigie = true;
+        }
+        self.scenes.avant = avant;
+        self.scenes.active = Some(i);
+        self.maj_tray();
+        tr!("Scène {s}", s = self.scenes.nom(i))
+    }
+
+    fn fin_scene(&mut self, _i: usize) {
+        let a = std::mem::take(&mut self.scenes.avant);
+        if self.ecran.scene.take().is_some() {
+            self.ecran.appliquer();
+        }
+        if let Some(s) = a.sortie {
+            self.son.sortie_nommee(&s);
+        }
+        if let Some(m) = a.micro {
+            self.micro.couper(m);
+        }
+        if let Some(n) = a.notifications {
+            scenes::notifications::ecrire(n);
+        }
+        if a.hud {
+            self.hud.forcer(None);
+        }
+        if a.energie {
+            self.energie.retablir();
+        }
+        if a.minuterie {
+            self.energie.annuler_minuterie();
+        }
+        if a.vigie {
+            scenes::vigie(false);
+        }
+        self.maj_tray();
+    }
+
+    pub fn menu(&mut self, id: u32) -> Option<String> {
+        Some(match id {
+            menu::URGENCE => self.urgence(),
+            menu::SORTIE => self.son.sortie_suivante(),
+            menu::MICRO => self.micro.basculer(),
+            menu::HUD => self.hud.basculer(),
+            menu::MINUTERIE => self.energie.annuler_minuterie()?,
+            menu::QUITTER => {
+                self.out.quit = true;
+                return None;
+            }
+            i if (menu::SCENE..menu::SCENE + 50).contains(&i) => self.basculer_scene((i - menu::SCENE) as usize),
+            i if (menu::NIVEAU..menu::NIVEAU + 50).contains(&i) => self.ecran.niveau((i - menu::NIVEAU) as usize),
+            _ => return None,
+        })
+    }
+
+    /// Menu de l'icône et infobulle, refaits quand l'état change.
+    pub fn maj_tray(&mut self) {
+        let mut m = vec![tray::Item::new(menu::OUVRIR, tr!("Ouvrir le Centre")), tray::Item::sep()];
+        let actuel = self.ecran.niveau_actuel();
+        for (i, n) in self.ecran.r.niveaux.iter().enumerate() {
+            m.push(tray::Item::new(menu::NIVEAU + i as u32, ecran::panneau::nom_niveau(&n.nom)).coche(actuel == Some(i)));
+        }
+        m.push(tray::Item::sep());
+        for (i, s) in self.scenes.r.scenes.iter().enumerate() {
+            m.push(tray::Item::new(menu::SCENE + i as u32, tr!("Scène {s}", s = tr!(&s.nom))).coche(self.scenes.active == Some(i)));
+        }
+        m.push(tray::Item::sep());
+        m.push(tray::Item::new(menu::SORTIE, tr!("Sortie audio suivante")));
+        m.push(tray::Item::new(menu::MICRO, tr!("Micro coupé")).coche(self.micro.est_coupe()));
+        m.push(tray::Item::new(menu::HUD, tr!("Afficher ou masquer le HUD")));
+        m.push(tray::Item::sep());
+        m.push(tray::Item::new(menu::URGENCE, tr!("Urgence : tout remettre à la normale")));
+        m.push(tray::Item::new(menu::QUITTER, tr!("Quitter le Centre")));
+        tray::set_menu(m);
+        let mut tip = format!("Centre — {} · {}", self.ecran.resume(), self.son.resume());
+        if self.micro.est_coupe() {
+            tip.push_str(tr!(" · micro coupé"));
+        }
+        if tip != self.tip {
+            tray::set_tip(&tip);
+            self.tip = tip;
+            // état pour `--etat --json`
+            let j = serde_json::json!({
+                "lance": true,
+                "scene": self.scenes.active.and_then(|i| self.scenes.r.scenes.get(i)).map(|s| s.id.clone()),
+                "micro_coupe": self.micro.est_coupe(),
+            });
+            let _ = std::fs::create_dir_all(crate::stockage::dossier());
+            let _ = socle::paths::write_atomic(&crate::stockage::dossier().join("centre-etat.json"), j.to_string().as_bytes());
+        }
+    }
+
+    pub fn premier_plan(&mut self, pid: u32, exe: String, hwnd: isize) -> Option<String> {
+        if let Some(f) = self.jeux.premier_plan(pid, &exe) {
+            if !f.affichage.is_empty() {
+                if let Err(e) = self.affichage.appliquer(&f.affichage) {
+                    avis::erreur(e);
+                }
+            }
+            if !f.energie.is_empty() {
+                if let Err(e) = self.energie.activer(&f.energie) {
+                    avis::erreur(e);
+                }
+            }
+            tray::attendre_fin(pid);
+        }
+        let t = self.son.premier_plan(pid, &exe);
+        self.ecran.premier_plan(exe, hwnd);
+        t
+    }
+
+    pub fn fin(&mut self, pid: u32) {
+        self.son.fin(pid);
+        if let Some(e) = self.jeux.fin(pid) {
+            if e.affichage {
+                self.affichage.retablir();
+            }
+            if e.energie {
+                self.energie.retablir();
+            }
+        }
+    }
+
+    /// Commande de la ligne de commande (instance unique ou relais). (code, texte).
+    pub fn args(&mut self, args: &[String]) -> (i32, String) {
+        let r = crate::cli::executer(self, args);
+        self.maj_tray();
+        r
+    }
+
+    pub fn tick(&mut self) -> Option<Duration> {
+        let mut t = [self.ecran.tick(), self.son.tick(), self.micro.tick(), self.affichage.tick(), self.energie.tick()].into_iter().flatten().min();
+        if self.sale {
+            self.sale = false;
+            if let Err(e) = crate::stockage::sauver("centre", &self.r) {
+                avis::erreur(e);
+            }
+        }
+        self.scenes.flush();
+        self.jeux.flush();
+        self.hud.flush();
+        // infobulle : la transition de l'écran avance toute seule
+        if t.is_some_and(|d| d > Duration::from_secs(30)) || t.is_none() {
+            t = Some(Duration::from_secs(30));
+        }
+        self.maj_tray();
+        t
+    }
+
+    pub fn flush(&mut self) {
+        self.ecran.flush();
+        self.son.flush();
+        self.micro.flush();
+        self.affichage.flush();
+        self.energie.flush();
+        self.scenes.flush();
+        self.jeux.flush();
+        self.hud.flush();
+        if std::mem::take(&mut self.sale) {
+            let _ = crate::stockage::sauver("centre", &self.r);
+        }
+    }
+
+    pub fn on_show(&mut self) {
+        self.son.on_show();
+        if socle::update::due(0) && self.maj_rx.is_none() && !socle::testmode::enabled() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.maj_rx = Some(rx);
+            std::thread::spawn(move || {
+                let _ = tx.send(UPDATER.check().ok().flatten());
+            });
+        }
+    }
+
+    pub fn on_hide(&mut self) {
+        self.ecran.fin_apercu();
+        self.flush();
+    }
+
+    /// Fin propre : tout à la normale.
+    pub fn quitter(&mut self) {
+        if let Some(i) = self.scenes.active.take() {
+            self.fin_scene(i);
+        }
+        self.affichage.retablir();
+        self.energie.urgence();
+        self.micro.urgence();
+        self.flush();
+        self.ecran.quitter();
+    }
+
+    pub fn ouvrir_onglet(&mut self, o: Onglet) {
+        if self.r.onglet != o {
+            self.r.onglet = o;
+            self.sale = true;
+        }
+    }
+
+    // --- palette ----------------------------------------------------------------------------
+
+    fn commandes(&self) -> Vec<Command> {
+        let mut v: Vec<Command> = Onglet::TOUS.iter().map(|o| Command::new(format!("onglet.{}", o.id()), tr!("Aller à : {o}", o = o.nom())).group(tr!("Onglets"))).collect();
+        for (i, s) in self.scenes.r.scenes.iter().enumerate() {
+            v.push(Command::new(format!("scene.{i}"), tr!("Scène {s}", s = tr!(&s.nom))).group(tr!("Scènes")));
+        }
+        for (id, nom) in self.ecran.commandes() {
+            v.push(Command::new(id, nom).group(tr!("Écran")));
+        }
+        for (a, t) in &self.r.raccourcis {
+            if *a != Act::Panneau {
+                v.push(Command::new(format!("act.{a:?}"), a.nom()).keys(socle::i18n::keys(t)).group(tr!("Actions")));
+            }
+        }
+        v.push(Command::new("theme", tr!("Thème clair / sombre")).group(tr!("Fenêtre")));
+        v.extend(socle::i18n::commands());
+        v.push(Command::new("aide", tr!("Aide")).keys("F1").group(tr!("Fenêtre")));
+        v.push(Command::new("fermer", tr!("Fermer le panneau")).keys(socle::i18n::keys("Échap")).group(tr!("Fenêtre")));
+        v.push(Command::new("molette", tr!("Molette sur l'icône : volume général")).group(tr!("Fenêtre")).enabled(false));
+        v.push(Command::new("quitter", tr!("Quitter le Centre")).group(tr!("Fenêtre")));
+        v
+    }
+
+    fn commande(&mut self, id: &str, ctx: &egui::Context) {
+        if let Some(o) = id.strip_prefix("onglet.").and_then(|o| Onglet::TOUS.into_iter().find(|x| x.id() == o)) {
+            return self.ouvrir_onglet(o);
+        }
+        if let Some(i) = id.strip_prefix("scene.").and_then(|i| i.parse().ok()) {
+            let t = self.basculer_scene(i);
+            return avis::info(t);
+        }
+        if let Some(t) = self.ecran.commande_id(id) {
+            return avis::info(t);
+        }
+        if let Some(a) = id.strip_prefix("act.").and_then(|a| Act::TOUS.into_iter().find(|x| format!("{x:?}") == a)) {
+            if let Some(i) = self.r.raccourcis.iter().position(|(b, _)| *b == a) {
+                if let Some(t) = self.raccourci(i) {
+                    avis::info(t);
+                }
+            }
+            return;
+        }
+        if let Some(code) = socle::i18n::run_command(id) {
+            self.r.langue = code.into();
+            self.sale = true;
+            self.maj_tray();
+            return;
+        }
+        match id {
+            "theme" => self.theme(ctx),
+            "aide" => self.aide = true,
+            "fermer" => self.out.hide = true,
+            "quitter" => self.out.quit = true,
+            _ => {}
+        }
+    }
+
+    fn theme(&mut self, ctx: &egui::Context) {
+        self.dark = !self.dark;
+        self.r.sombre = Some(self.dark);
+        self.pal = theme::palette(self.dark);
+        theme::apply(ctx, &self.pal);
+        self.sale = true;
+    }
+
+    // --- dessin -----------------------------------------------------------------------------
+
+    pub fn frame(&mut self, ui: &mut Ui) {
+        if let Some(rx) = &self.maj_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.maj = r;
+            }
+        }
+        for (g, t) in avis::prendre() {
+            match g {
+                avis::Genre::Info => self.toasts.info(t),
+                avis::Genre::Ok => self.toasts.ok(t),
+                avis::Genre::Erreur => self.toasts.error(t),
+            }
+        }
+        let ctx = ui.ctx().clone();
+        let cmds = self.commandes();
+        self.palette.handle_shortcut(&ctx);
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            self.aide = !self.aide;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.palette.is_open() && !self.aide {
+            self.out.hide = true;
+        }
+        // Ctrl+1…8 : onglets (touche physique, marche en AZERTY)
+        if let Some(o) = socle::keys::consume_ctrl_digit(&ctx).and_then(|d| Onglet::TOUS.get((d as usize).wrapping_sub(1))) {
+            self.ouvrir_onglet(*o);
+        }
+        let pal = self.pal.clone();
+        egui::Panel::left("onglets").exact_size(210.0).resizable(false).frame(egui::Frame::new().fill(pal.side).inner_margin(egui::Margin::same(12))).show(ui, |ui| self.colonne(ui, &pal));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin::symmetric(28, 20))).show(ui, |ui| {
+            ui.label(egui::RichText::new(self.r.onglet.nom()).size(22.0).color(pal.text));
+            ui.add_space(10.0);
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.contenu(ui, &pal));
+        });
+        if let Some(id) = self.palette.show(&ctx, &pal, &cmds) {
+            self.commande(&id, &ctx);
+        }
+        socle::ui::help_window(&ctx, &pal, &mut self.aide, &cmds);
+        self.toasts.ui(ui, &pal);
+    }
+
+    fn colonne(&mut self, ui: &mut Ui, pal: &Colors) {
+        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("CENTRE").size(11.0).color(pal.muted));
+        });
+        ui.add_space(8.0);
+        for (i, o) in Onglet::TOUS.into_iter().enumerate() {
+            let actif = self.r.onglet == o;
+            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), egui::Sense::click());
+            if actif || r.hovered() {
+                ui.painter().rect_filled(rect, egui::CornerRadius::same(10), if actif { pal.soft } else { pal.chrome });
+            }
+            let c = if actif { pal.accent } else { pal.text };
+            let ic = egui::Rect::from_center_size(egui::pos2(rect.left() + 22.0, rect.center().y), vec2(20.0, 20.0));
+            match o.icone() {
+                Some(i) => icons::paint(ui.painter(), ic, i, c),
+                None => crate::micro_icone(ui.painter(), ic, c, false),
+            }
+            ui.painter().text(egui::pos2(rect.left() + 44.0, rect.center().y), egui::Align2::LEFT_CENTER, o.nom(), egui::FontId::proportional(15.0), c);
+            let r = r.on_hover_text(format!("Ctrl+{}", i + 1));
+            if r.clicked() {
+                self.ouvrir_onglet(o);
+            }
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.label(egui::RichText::new(tr!(socle::i18n::txt::VERSIONS, app = "Centre", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION)).size(11.0).color(pal.muted));
+            ui.horizontal(|ui| {
+                if icons::button(ui, if self.dark { Icon::Sun } else { Icon::Moon }, 26.0, Look::tool(pal), tr!("Thème clair / sombre")).clicked() {
+                    let ctx = ui.ctx().clone();
+                    self.theme(&ctx);
+                }
+                if icons::button(ui, Icon::Command, 26.0, Look::tool(pal), tr!("Palette de commandes (Ctrl+K)")).clicked() {
+                    self.palette.open();
+                }
+                if icons::button(ui, Icon::Help, 26.0, Look::tool(pal), tr!("Aide (F1)")).clicked() {
+                    self.aide = true;
+                }
+                if icons::button(ui, Icon::Power, 26.0, Look::tool(pal), tr!("Quitter le Centre (tout revient à la normale)")).clicked() {
+                    self.out.quit = true;
+                }
+            });
+            if let Some(m) = self.maj.clone() {
+                if ui.button(tr!(socle::i18n::txt::MAJ_DISPO, v = m.tag)).on_hover_text(tr!(socle::i18n::txt::MAJ_INFOBULLE)).clicked() {
+                    self.flush();
+                    match UPDATER.install(&m, &|_| {}).and_then(|exe| socle::update::relaunch(&exe)) {
+                        Ok(()) => self.out.quit = true,
+                        Err(e) => avis::erreur(tr!(socle::i18n::txt::MAJ_IMPOSSIBLE, e = e)),
+                    }
+                }
+            }
+        });
+    }
+
+    fn contenu(&mut self, ui: &mut Ui, pal: &Colors) {
+        let niveaux: Vec<String> = self.ecran.r.niveaux.iter().map(|n| n.nom.clone()).collect();
+        let plans: Vec<String> = self.energie.plans().into_iter().map(|(_, n)| n).collect();
+        let sorties: Vec<String> = self.son.sorties.iter().map(|s| son::model::nom_court(&s.nom).to_string()).collect();
+        match self.r.onglet {
+            Onglet::Accueil => self.accueil(ui, pal),
+            Onglet::Ecran => self.ecran.ui(ui, pal),
+            Onglet::Son => self.son.ui(ui, pal),
+            Onglet::Micro => self.micro.ui(ui, pal),
+            Onglet::Jeu => {
+                self.boutons_scenes(ui, pal, true);
+                ui.add_space(12.0);
+                socle::ui::section_header(ui, pal, tr!("HUD"));
+                self.hud.ui(ui, pal);
+                ui.add_space(12.0);
+                socle::ui::section_header(ui, pal, tr!("FICHES PAR JEU"));
+                let modes = self.affichage.modes();
+                if self.jeux.ui(ui, pal, &niveaux, &modes, &plans) {
+                    self.distribuer();
+                }
+            }
+            Onglet::Affichage => self.affichage.ui(ui, pal),
+            Onglet::Energie => self.energie.ui(ui, pal),
+            Onglet::Reglages => {
+                self.reglages(ui, pal);
+                ui.add_space(12.0);
+                socle::ui::section_header(ui, pal, tr!("SCÈNES"));
+                self.scenes.ui(ui, pal, &niveaux, &sorties, &plans);
+            }
+        }
+    }
+
+    fn boutons_scenes(&mut self, ui: &mut Ui, pal: &Colors, jeu_seul: bool) {
+        let mut clic = None;
+        ui.horizontal_wrapped(|ui| {
+            for (i, s) in self.scenes.r.scenes.iter().enumerate() {
+                if jeu_seul && s.id != "jeu" {
+                    continue;
+                }
+                let actif = self.scenes.active == Some(i);
+                let texte = if jeu_seul { tr!("Mode jeu").to_string() } else { tr!(&s.nom).to_string() };
+                let b = egui::Button::selectable(actif, egui::RichText::new(texte).size(15.0));
+                let mut r = ui.add_sized([150.0, 44.0], b);
+                if s.id == "jeu" {
+                    let k = self.r.raccourcis.iter().find(|(a, _)| *a == Act::ModeJeu).map(|(_, t)| socle::i18n::keys(t)).unwrap_or_default();
+                    r = r.on_hover_text(tr!("Activer ou terminer ({k})", k = k));
+                }
+                if r.clicked() {
+                    clic = Some(i);
+                }
+            }
+        });
+        if let Some(i) = self.scenes.active {
+            ui.label(egui::RichText::new(tr!("Scène active : {s}. Un deuxième clic la termine et remet tout comme avant.", s = self.scenes.nom(i))).size(12.0).color(pal.live));
+        }
+        if let Some(i) = clic {
+            let t = self.basculer_scene(i);
+            avis::info(t);
+        }
+    }
+
+    fn accueil(&mut self, ui: &mut Ui, pal: &Colors) {
+        socle::ui::section_header(ui, pal, tr!("SCÈNES"));
+        self.boutons_scenes(ui, pal, false);
+        ui.add_space(14.0);
+        let mut aller = None;
+        let carte = |ui: &mut Ui, o: Onglet, resume: String, aller: &mut Option<Onglet>, corps: &mut dyn FnMut(&mut Ui)| {
+            egui::Frame::new().fill(pal.surface).corner_radius(12).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
+                ui.set_width(330.0);
+                ui.set_min_height(120.0);
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Label::new(egui::RichText::new(o.nom()).size(15.0).color(pal.text)).sense(egui::Sense::click())).on_hover_text(tr!("Ouvrir l'onglet")).clicked() {
+                        *aller = Some(o);
+                    }
+                });
+                ui.add(egui::Label::new(egui::RichText::new(resume).size(12.5).color(pal.muted)).truncate());
+                ui.add_space(6.0);
+                corps(ui);
+            });
+        };
+        let mut t = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
+            let resume = self.ecran.resume();
+            let actuel = self.ecran.niveau_actuel();
+            let niveaux: Vec<String> = self.ecran.r.niveaux.iter().map(|n| n.nom.clone()).collect();
+            let mut choix = None;
+            carte(ui, Onglet::Ecran, resume, &mut aller, &mut |ui| {
+                ui.horizontal(|ui| {
+                    for (i, n) in niveaux.iter().enumerate() {
+                        if ui.add(egui::Button::selectable(actuel == Some(i), ecran::panneau::nom_niveau(n))).clicked() {
+                            choix = Some(i);
+                        }
+                    }
+                });
+            });
+            if let Some(i) = choix {
+                self.ecran.niveau(i);
+            }
+            let mut sortie = false;
+            carte(ui, Onglet::Son, self.son.resume(), &mut aller, &mut |ui| {
+                sortie = ui.button(tr!("Sortie suivante")).clicked();
+            });
+            if sortie {
+                t = Some(self.son.sortie_suivante());
+            }
+            let coupe = self.micro.est_coupe();
+            let mut micro = false;
+            carte(ui, Onglet::Micro, self.micro.resume(), &mut aller, &mut |ui| {
+                micro = ui.add(egui::Button::selectable(coupe, if coupe { tr!("Micro coupé") } else { tr!("Couper le micro") })).clicked();
+            });
+            if micro {
+                t = Some(self.micro.basculer());
+            }
+            let mut hud = false;
+            carte(ui, Onglet::Jeu, self.hud.resume(), &mut aller, &mut |ui| {
+                hud = ui.button(tr!("Afficher ou masquer le HUD")).clicked();
+            });
+            if hud {
+                t = Some(self.hud.basculer());
+            }
+            carte(ui, Onglet::Affichage, self.affichage.resume(), &mut aller, &mut |_| {});
+            let mut veille = None;
+            carte(ui, Onglet::Energie, self.energie.resume(), &mut aller, &mut |ui| {
+                ui.horizontal(|ui| {
+                    for m in [30, 60, 90] {
+                        if ui.button(tr!("Veille dans {n} min", n = m)).clicked() {
+                            veille = Some(m);
+                        }
+                    }
+                });
+            });
+            if let Some(m) = veille {
+                t = Some(self.energie.minuterie(m));
+            }
+        });
+        if let Some(t) = t {
+            avis::info(t);
+        }
+        if let Some(o) = aller {
+            self.ouvrir_onglet(o);
+        }
+    }
+
+    fn reglages(&mut self, ui: &mut Ui, pal: &Colors) {
+        socle::ui::section_header(ui, pal, tr!("GÉNÉRAL"));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr!(socle::i18n::txt::LANGUE)).color(pal.muted));
+            if socle::i18n::setting(ui, &mut self.r.langue) {
+                self.sale = true;
+                self.maj_tray();
+            }
+        });
+        let mut d = self.r.demarrage_windows;
+        if ui.checkbox(&mut d, tr!("Démarrer avec Windows")).changed() {
+            self.r.demarrage_windows = d;
+            self.sale = true;
+            if !socle::testmode::enabled() {
+                tray::autostart(d);
+            }
+        }
+        ui.add_space(12.0);
+        socle::ui::section_header(ui, pal, tr!("RACCOURCIS GLOBAUX"));
+        ui.label(egui::RichText::new(tr!("Exemples : Ctrl+Alt+S, Ctrl+Maj+F5. Vide = désactivé.")).size(12.0).color(pal.muted));
+        self.touches.resize(self.r.raccourcis.len(), String::new());
+        let mut change = false;
+        egui::Grid::new("raccourcis").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
+            for (i, (a, t)) in self.r.raccourcis.iter_mut().enumerate() {
+                ui.label(a.nom());
+                let r = ui.add(egui::TextEdit::singleline(&mut self.touches[i]).desired_width(160.0));
+                if r.lost_focus() && self.touches[i] != *t {
+                    match raccourcis::parse(&self.touches[i]) {
+                        Some(_) => {
+                            *t = self.touches[i].trim().to_string();
+                            change = true;
+                        }
+                        None => {
+                            avis::erreur(tr!("Raccourci invalide : « {k} » (ex. Ctrl+Alt+S)", k = self.touches[i]));
+                            self.touches[i] = t.clone();
+                        }
+                    }
+                }
+                ui.end_row();
+            }
+        });
+        if change {
+            self.sale = true;
+            if !socle::testmode::enabled() {
+                self.enregistrer_raccourcis();
+            }
+        }
+    }
+}

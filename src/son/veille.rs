@@ -1,7 +1,7 @@
 //! Notifications Windows sans sondage : nouvelle session audio, changement de périphérique.
 //! Un thread MTA garde les abonnements et dort sur un canal (CPU nul).
 
-use crate::audio::wasapi::{com, enumerator};
+use crate::son::audio::wasapi::{com, enumerator};
 use std::sync::mpsc;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::*;

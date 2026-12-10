@@ -1,7 +1,7 @@
 //! Réglages, analyse des commandes et moteur de profils. Aucun appel système : tout passe
 //! par le trait `Audio`, ce qui permet de tout tester avec `Faux`.
 
-use crate::audio::{Audio, Session, Sortie};
+use crate::son::audio::{Audio, Session, Sortie};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -32,6 +32,9 @@ pub struct Reglages {
     pub demarrage_windows: bool,
     /// None = suivre Windows
     pub sombre: Option<bool>,
+    /// bascule automatique : sortie prioritaire (ex. casque) et sortie de repli (noms)
+    pub prioritaire: String,
+    pub repli: String,
 }
 
 impl Default for Reglages {
@@ -42,14 +45,15 @@ impl Default for Reglages {
             raccourci: "Ctrl+Alt+S".into(),
             demarrage_windows: true,
             sombre: None,
+            prioritaire: String::new(),
+            repli: String::new(),
         }
     }
 }
 
-/// `%APPDATA%\Mixeur\settings.json` ; `MIXEUR_DIR` pour les tests et essais.
+/// `%APPDATA%\Centre\son.json` ; `CENTRE_DIR` pour les tests et essais.
 pub fn chemin() -> PathBuf {
-    let dir = std::env::var_os("MIXEUR_DIR").map(PathBuf::from).unwrap_or_else(|| socle::paths::config_dir("Mixeur"));
-    dir.join("settings.json")
+    crate::stockage::chemin("son")
 }
 
 pub fn pct(v: f32) -> u8 {
@@ -115,7 +119,7 @@ pub fn parse_regles(s: &str) -> Result<Vec<Regle>, String> {
         .map(|x| {
             let (app, v) = x.rsplit_once([' ', '=', ':']).ok_or_else(|| format!("« {x} » : il faut « app volume »"))?;
             let v: u8 = v.trim().trim_end_matches('%').parse().map_err(|_| format!("« {x} » : volume invalide"))?;
-            let app = crate::audio::cle(app.trim());
+            let app = crate::son::audio::cle(app.trim());
             if app.is_empty() || v > 100 {
                 return Err(format!("« {x} » : volume de 0 à 100"));
             }
@@ -228,7 +232,7 @@ impl Moteur {
         if self.actif.is_some() {
             return None;
         }
-        let p = self.reglages.profils.iter().find(|p| !p.declencheur.is_empty() && crate::audio::cle(&p.declencheur) == app)?.clone();
+        let p = self.reglages.profils.iter().find(|p| !p.declencheur.is_empty() && crate::son::audio::cle(&p.declencheur) == app)?.clone();
         self.appliquer(audio, &p, pid);
         Some(p.nom)
     }
@@ -270,7 +274,7 @@ impl Moteur {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::Faux;
+    use crate::son::audio::Faux;
 
     fn vol(f: &Faux, app: &str) -> u8 {
         pct(f.sessions().unwrap().iter().find(|s| s.app == app).unwrap().volume)

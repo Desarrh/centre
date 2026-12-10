@@ -161,12 +161,20 @@ impl Module {
     }
 }
 
-impl Drop for Module {
-    fn drop(&mut self) {
+impl Module {
+    /// Arrête l'overlay et ferme la session ETW (appelé aussi à la sortie, qui ne passe pas
+    /// par `Drop` : `process::exit`).
+    pub fn arreter(&mut self) {
         if let Some(t) = self.thread.take() {
             overlay::arreter();
             let _ = t.join();
         }
+    }
+}
+
+impl Drop for Module {
+    fn drop(&mut self) {
+        self.arreter();
     }
 }
 

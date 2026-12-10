@@ -479,6 +479,7 @@ impl App {
         self.micro.urgence();
         self.flush();
         self.ecran.quitter();
+        self.hud.arreter();
     }
 
     pub fn ouvrir_onglet(&mut self, o: Onglet) {

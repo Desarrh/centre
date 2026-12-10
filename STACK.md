@@ -67,7 +67,26 @@ Chaque module matériel est derrière un trait avec une implémentation réelle 
 
 ## 6. Fonctionnalités
 
-À compléter en fin de vague (mesures).
+- **Panneau** : 8 onglets (Ctrl+1…8), palette Ctrl+K, aide F1, Échap ou clic ailleurs pour fermer, thème, langue (français, anglais).
+- **Icône** : clic = panneau, molette = volume général, clic droit = niveaux d'écran, scènes, sortie suivante, micro, HUD, urgence, quitter. Infobulle : écran, son, scène, micro.
+- **Raccourcis globaux** (réglables, onglet Réglages) : Ctrl+Alt+C panneau, Ctrl+Alt+Fin / ↑ / ↓ écran, Ctrl+Alt+S sortie, Ctrl+Alt+H HUD, Ctrl+Alt+M micro, Ctrl+Alt+G mode jeu, Ctrl+Alt+Pause **urgence globale** (écran remis aussitôt sur le thread de l'icône, puis résolution, alimentation, micro, scène).
+- **Écran** (Pénombre) : niveaux avec aperçu au survol, curseur unique, teintes, zéro bleu, automatique (heures ou coucher du soleil), encore 15 min, pause, noir pur ; **réapplication** de la rampe 3 s après le passage d'un jeu à fiche et à chaque changement d'affichage.
+- **Son** (Mixeur) : sorties, volume général, une ligne par app avec vumètre, mémoire des volumes, **bascule automatique** casque/repli au branchement.
+- **Micro** : tous les micros coupés ensemble, voyant rouge dans un coin, **maintenir pour parler** (touche ou bouton de souris, entrée brute).
+- **Jeu** : mode jeu (scène Jeu), HUD (réglages de l'ancien menu), fiches par jeu.
+- **Affichage** : mode actuel, favoris en un clic, tous les modes ; changement pour la session (pas au registre), rétabli par « Rétablir », l'urgence, la fin du jeu ou la sortie du Centre.
+- **Énergie** : plans (alias français/anglais), minuterie de veille (durée, heure, fin de la vidéo par SMTC) avec alerte annulable 60 s avant, anti-veille (durée, jusqu'à l'arrêt, tant qu'un exe tourne, écran allumé en option).
+- **Scènes** : Jeu (écran éclairé, notifications coupées, HUD, Vigie), Film (Soir, notifications coupées), Dodo (Nuit, veille dans 60 min), Travail (écran normal) ; modifiables.
+
+Mesures (release, mode test invisible, 10/12/2026) :
+
+| Mesure | Valeur |
+|---|---|
+| Exe | 7,2 Mo ; relais 245 Ko chacun |
+| Démarrage + 8 images + capture | 464 ms |
+| RAM privée / ensemble de travail (panneau ouvert) | 20,1 Mo / 35,6 Mo |
+| CPU au repos, 20 s | 0 ms |
+| Tests | 66, sur matériel factice (+ lectures seules : WASAPI, plans, modes d'affichage) |
 
 ## 7. Intégrations
 
@@ -81,7 +100,12 @@ Chaque module matériel est derrière un trait avec une implémentation réelle 
 
 ## 8. Limites connues
 
-À compléter en fin de vague.
+- **Non vérifié sur le vrai matériel** (règle §0) : rampe et DDC, sortie et volumes réels, micros coupés, voyant, touche « parler », changement de résolution, plans, mise en veille, anti-veille, coupure des notifications, overlay et ETW du HUD, raccourcis globaux.
+- Coupure des notifications : état WNF non documenté de l'assistant de concentration ; sans effet garanti sur « Ne pas déranger » de Windows 11 récent (ignoré en silence).
+- Plan d'alimentation et résolution d'avant ne sont pas notés sur disque : après un plantage pendant une scène ou un jeu, ils restent changés (l'écran, lui, est rétabli par le garde-fou de Pénombre).
+- Langue par défaut = celle de Windows (ici l'anglais) ; le français se choisit dans Réglages.
+- Commandes transmises à l'instance ouverte : le relais répond « ok » sans connaître le résultat (comme Pénombre avant). Les commandes du son tournent dans le processus appelant (résultat exact).
+- Mode test : le HUD n'a pas de fenêtre, `basculer` y répond toujours « affiché ».
 
 ## 9. Pistes (à valider)
 

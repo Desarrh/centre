@@ -569,6 +569,34 @@ mod tests {
         l.arreter();
     }
 
+    /// Essai réel, sur demande, l'utilisateur regardant : couleur douce sur une cible seule
+    /// (`CENTRE_ESSAI=ram` ou `cm`) pendant 15 s, puis l'état relu juste avant est rendu.
+    /// `cargo test essai_cible -- --ignored --nocapture`
+    #[test]
+    #[ignore = "écrit sur la RAM ou la carte mère (essai demandé)"]
+    fn essai_cible() {
+        let genre = match std::env::var("CENTRE_ESSAI").as_deref() {
+            Ok("ram") => 1,
+            Ok("cm") => 0,
+            _ => panic!("CENTRE_ESSAI=ram|cm"),
+        };
+        let (tx, _rx) = mpsc::channel();
+        let mut f = Fil::new(Options { port: 6742, tache: None, lampes: false, signal: rien }, tx, Default::default());
+        let mut c = f.ouvrir().ok().expect("serveur");
+        let cibles: Vec<usize> = (0..c.appareils.len()).filter(|&i| c.appareils[i].genre == genre).collect();
+        let avant: Vec<Appareil> = cibles.iter().map(|&i| c.appareils[i].clone()).collect();
+        for (&i, o) in cibles.iter().zip(&avant) {
+            let p = sdk::plan(&mut c.appareils[i], &Demande::Couleur([90, 45, 0]), None);
+            println!("{} : {:?}", o.nom, p.iter().map(|x| x.0).collect::<Vec<_>>());
+            p.iter().for_each(|(id, d)| sdk::ecrire(&mut c.s, i as u32, *id, d).unwrap());
+        }
+        std::thread::sleep(Duration::from_secs(15));
+        for (&i, o) in cibles.iter().zip(&avant) {
+            sdk::plan(&mut c.appareils[i], &Demande::Origine([0, 0, 0]), Some(o)).iter().for_each(|(id, d)| sdk::ecrire(&mut c.s, i as u32, *id, d).unwrap());
+            c.appareil(i).unwrap();
+        }
+    }
+
     #[test]
     fn jamais_deux_openrgb() {
         // service qui démarre : attendre ; service lancé ou OpenRGB.exe déjà là : ne rien lancer

@@ -216,7 +216,8 @@ pub enum Demande {
 }
 
 /// Paquets (id, données) pour amener `a` à `d`. Met aussi `a` à jour (mode actif, couleurs).
-/// Vide si l'appareil ne sait pas faire (mode absent).
+/// Un appareil sans le mode demandé prend la couleur (sinon il resterait tel quel, éteint
+/// par exemple, quand un mode propre à la carte graphique est choisi pour tout).
 pub fn plan(a: &mut Appareil, d: &Demande, origine: Option<&Appareil>) -> Vec<(u32, Vec<u8>)> {
     let couleur_seule = |a: &mut Appareil, c: [u8; 3]| -> Vec<(u32, Vec<u8>)> {
         // mode fixe d'abord (tenu par le matériel), sinon Direct, sinon le premier à couleurs
@@ -241,7 +242,7 @@ pub fn plan(a: &mut Appareil, d: &Demande, origine: Option<&Appareil>) -> Vec<(u
                 a.actif = i as i32;
                 vec![(MAJ_MODE, mode_data(i, &a.modes[i]))]
             }
-            None => vec![],
+            None => couleur_seule(a, *c),
         },
         Demande::Origine(secours) => {
             let Some(o) = origine else { return vec![] };
@@ -438,8 +439,9 @@ mod tests {
         let p = plan(&mut k, &Demande::Eteint, None);
         assert_eq!(p.iter().map(|x| x.0).collect::<Vec<_>>(), [MAJ_MODE, MAJ_LEDS]);
         assert_eq!(p[1].1, leds_data(&[0, 0, 0]));
-        // mode absent : rien ; mode sans couleur : juste le mode
-        assert!(plan(&mut k, &Demande::Mode("Rainbow Wave".into(), [1, 2, 3]), None).is_empty());
+        // mode absent : la couleur ; mode sans couleur : juste le mode
+        let p = plan(&mut k, &Demande::Mode("Rainbow Wave".into(), [1, 2, 3]), None);
+        assert_eq!(p[1].1, leds_data(&[rgb([1, 2, 3]); 3]));
         let mut a = ram();
         assert_eq!(plan(&mut a, &Demande::Mode("rainbow wave".into(), [1, 2, 3]), None).len(), 1);
         // origine : mode et couleurs d'avant

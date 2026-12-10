@@ -50,7 +50,8 @@ impl Lampes {
             let c = match v.appareils.iter().find(|(k, _)| *k == cle).map(|(_, d)| d).or(v.tout.as_ref()) {
                 Some(Demande::Couleur(c)) => Some(*c),
                 Some(Demande::Eteint) => Some([0, 0, 0]),
-                // modes matériels : sans objet ici, on laisse Windows
+                // pas de modes matériels ici : la couleur
+                Some(Demande::Mode(_, c)) => Some(*c),
                 _ => None,
             };
             match c {

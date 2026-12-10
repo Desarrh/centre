@@ -358,7 +358,7 @@ impl Module {
                 ui.label(muet(tr!("Modes :").into()));
                 for (m, n) in &modes {
                     let actif = self.r.normal == Some(Effet::Mode(m.clone()));
-                    if ui.add(egui::Button::selectable(actif, m.as_str())).on_hover_text(tr!("Proposé par {n} appareils", n = *n)).clicked() {
+                    if ui.add(egui::Button::selectable(actif, m.as_str())).on_hover_text(tr!("Proposé par {n} appareils ; les autres prennent la couleur choisie", n = *n)).clicked() {
                         normal = Some(Some(Effet::Mode(m.clone())));
                     }
                 }

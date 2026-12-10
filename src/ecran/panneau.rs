@@ -12,11 +12,9 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cmd {
-    Niveau(usize),
     Report,
     Pause,
     Noir,
-    Urgence,
 }
 
 enum Act {
@@ -251,8 +249,6 @@ impl Module {
 
     pub fn commande(&mut self, c: Cmd) -> String {
         match c {
-            Cmd::Niveau(i) => self.niveau(i),
-            Cmd::Urgence => self.urgence(),
             Cmd::Pause => {
                 self.pause_fin = Some(Instant::now() + Duration::from_secs(60));
                 self.appliquer();

@@ -275,17 +275,6 @@ pub enum Action {
     Niveau(String),
 }
 
-impl Action {
-    pub fn nom(&self) -> String {
-        match self {
-            Action::Garder => "Garder".into(),
-            Action::Couper => "Couper".into(),
-            Action::Eclairer => "Éclairer (teinte gardée)".into(),
-            Action::Niveau(n) => format!("Niveau {n}"),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Profil {
     /// nom de l'exe, sans « .exe », en minuscules

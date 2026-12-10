@@ -184,15 +184,6 @@ impl Module {
         }
     }
 
-    /// Ancienne CLI de Mixeur, dans le processus du Centre (même mémoire des volumes).
-    pub fn args(&mut self, args: &[String]) -> (i32, String) {
-        self.flush();
-        let r = crate::son::cli::run(args, &*self.audio, &chemin());
-        self.moteur.reglages = socle::settings::load_from(&chemin());
-        self.rafraichir();
-        r
-    }
-
     /// Enregistre les réglages une seconde après le dernier changement. Renvoie le prochain réveil.
     pub fn tick(&mut self) -> Option<Duration> {
         if !self.moteur.sale {
@@ -228,11 +219,6 @@ impl Module {
                 Some(ctx.load_texture(&s.app, egui::ColorImage::from_rgba_unmultiplied([w, h], &px), egui::TextureOptions::LINEAR))
             })
             .clone()
-    }
-
-    /// Noms des sessions connues (pour les fiches par jeu).
-    pub fn apps(&self) -> Vec<String> {
-        self.sessions.iter().map(|s| s.app.clone()).collect()
     }
 
     // --- dessin ------------------------------------------------------------------------------

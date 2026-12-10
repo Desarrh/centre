@@ -40,7 +40,7 @@ impl Default for Scene {
 
 pub fn defaut() -> Vec<Scene> {
     vec![
-        Scene { id: "jeu".into(), nom: "Jeu".into(), ecran: Action::Eclairer, notifications: true, hud: true, energie: "Performances élevées".into(), vigie: true, ..Default::default() },
+        Scene { id: "jeu".into(), nom: "Jeu".into(), ecran: Action::Eclairer, notifications: true, hud: true, vigie: true, ..Default::default() },
         Scene { id: "film".into(), nom: "Film".into(), ecran: Action::Niveau("Soir".into()), notifications: true, ..Default::default() },
         Scene { id: "dodo".into(), nom: "Dodo".into(), ecran: Action::Niveau("Nuit".into()), minuterie: 60, ..Default::default() },
         Scene { id: "travail".into(), nom: "Travail".into(), ecran: Action::Couper, ..Default::default() },

@@ -130,13 +130,15 @@ pub struct App {
     touches: Vec<String>,
     pub visible: bool,
     tip: String,
+    a_retablir: serde_json::Value,
 }
 
 impl App {
     pub fn new(ctx: &egui::Context, test: bool) -> Self {
         let mut r: Reglages = crate::stockage::charger("centre");
         raccourcis::completer(&mut r.raccourcis);
-        socle::i18n::init(&crate::LANGUES, &r.langue);
+        // tests : toujours en français (les textes attendus sont les clés)
+        socle::i18n::init(&crate::LANGUES, if cfg!(test) { "fr" } else { &r.langue });
         theme::install_fonts(ctx);
         let dark = r.sombre.unwrap_or_else(|| theme::system_dark(ctx));
         let pal = theme::palette(dark);
@@ -179,10 +181,12 @@ impl App {
             maj_rx: None,
             visible: false,
             tip: String::new(),
+            a_retablir: serde_json::Value::Null,
         };
         a.jeux.importer(&a.ecran.r.profils.clone(), &a.son.moteur.reglages.profils.clone(), &a.hud.r.jeux.clone(), &a.hud.r.exclus.clone());
         a.distribuer();
         if !test {
+            a.reprendre();
             a.enregistrer_raccourcis();
             tray::set_parler(a.micro.touche_parler());
         }
@@ -199,7 +203,19 @@ impl App {
             self.ecran.r.profils = d.ecran;
             self.ecran.appliquer();
         }
-        self.son.moteur.reglages.profils = d.son;
+        // profils de Mixeur sans déclencheur (`--profil <nom>`) gardés ; noms d'origine conservés
+        let avant = std::mem::take(&mut self.son.moteur.reglages.profils);
+        let mut profils: Vec<son::model::Profil> = avant.iter().filter(|p| p.declencheur.is_empty()).cloned().collect();
+        for mut p in d.son {
+            if let Some(a) = avant.iter().find(|a| a.declencheur == p.declencheur) {
+                p.nom = a.nom.clone();
+            }
+            profils.push(p);
+        }
+        if profils != avant {
+            self.son.moteur.sale = true;
+        }
+        self.son.moteur.reglages.profils = profils;
         self.hud.set_fiches(d.hud_jeux, d.hud_exclus);
     }
 
@@ -382,6 +398,45 @@ impl App {
         }
     }
 
+    /// Ce que le Centre a changé et qu'il faudrait remettre s'il plantait (plan, notifications,
+    /// résolution) : `a-retablir.json`, relu au lancement suivant.
+    fn noter_a_retablir(&mut self) {
+        let j = serde_json::json!({
+            "plan": self.energie.avant,
+            "notifications": self.scenes.avant.notifications,
+            "affichage": self.affichage.change(),
+        });
+        let vide = self.energie.avant.is_none() && self.scenes.avant.notifications.is_none() && !self.affichage.change();
+        let f = crate::stockage::dossier().join("a-retablir.json");
+        if vide {
+            if f.exists() {
+                let _ = std::fs::remove_file(f);
+            }
+        } else if self.a_retablir != j {
+            let _ = std::fs::create_dir_all(crate::stockage::dossier());
+            let _ = socle::paths::write_atomic(&f, j.to_string().as_bytes());
+        }
+        self.a_retablir = j;
+    }
+
+    /// Lancement après un plantage : remet ce que le Centre avait changé.
+    fn reprendre(&mut self) {
+        let f = crate::stockage::dossier().join("a-retablir.json");
+        let Some(j) = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return };
+        if let Some(p) = j["plan"].as_str() {
+            self.energie.avant = Some(p.to_string());
+            self.energie.retablir();
+        }
+        if let Some(n) = j["notifications"].as_u64() {
+            scenes::notifications::ecrire(n as u32);
+        }
+        if j["affichage"].as_bool() == Some(true) {
+            self.affichage.revenir_defaut();
+        }
+        let _ = std::fs::remove_file(f);
+        avis::info(tr!("Réglages remis comme avant le dernier arrêt du Centre"));
+    }
+
     pub fn premier_plan(&mut self, pid: u32, exe: String, hwnd: isize) -> Option<String> {
         if let Some(f) = self.jeux.premier_plan(pid, &exe) {
             if !f.affichage.is_empty() {
@@ -404,11 +459,19 @@ impl App {
     pub fn fin(&mut self, pid: u32) {
         self.son.fin(pid);
         if let Some(e) = self.jeux.fin(pid) {
+            // un autre jeu à fiche encore lancé, ou la scène active, garde la main
             if e.affichage {
-                self.affichage.retablir();
+                match self.jeux.autre(true).map(|f| f.affichage.clone()) {
+                    Some(m) => drop(self.affichage.appliquer(&m)),
+                    None => drop(self.affichage.retablir()),
+                }
             }
             if e.energie {
-                self.energie.retablir();
+                let scene = self.scenes.active.and_then(|i| self.scenes.r.scenes.get(i)).map(|s| s.energie.clone()).filter(|p| !p.is_empty());
+                match self.jeux.autre(false).map(|f| f.energie.clone()).or(scene) {
+                    Some(p) => drop(self.energie.activer(&p)),
+                    None => drop(self.energie.retablir()),
+                }
             }
         }
     }
@@ -436,6 +499,7 @@ impl App {
             t = Some(Duration::from_secs(30));
         }
         self.maj_tray();
+        self.noter_a_retablir();
         t
     }
 
@@ -478,8 +542,13 @@ impl App {
         self.energie.urgence();
         self.micro.urgence();
         self.flush();
+        if !socle::testmode::enabled() {
+            // rétroéclairage d'origine remis tout de suite (le thread DDC ne survit pas à la sortie)
+            ecran::ecran::urgence();
+        }
         self.ecran.quitter();
         self.hud.arreter();
+        let _ = std::fs::remove_file(crate::stockage::dossier().join("a-retablir.json"));
     }
 
     pub fn ouvrir_onglet(&mut self, o: Onglet) {
@@ -844,5 +913,56 @@ impl App {
                 self.enregistrer_raccourcis();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        crate::essai::dossier("app");
+        App::new(&egui::Context::default(), true)
+    }
+
+    #[test]
+    fn scene_puis_retour() {
+        let mut a = app();
+        let jeu = a.scenes.trouver("jeu").unwrap();
+        let film = a.scenes.trouver("film").unwrap();
+        a.micro.couper(false);
+        a.basculer_scene(jeu);
+        assert_eq!(a.scenes.active, Some(jeu));
+        assert_eq!(a.ecran.scene, Some(ecran::model::Action::Eclairer));
+        // une autre scène remplace la première
+        a.basculer_scene(film);
+        assert_eq!(a.scenes.active, Some(film));
+        assert_eq!(a.ecran.scene, Some(ecran::model::Action::Niveau("Soir".into())));
+        // deuxième appui : fin, tout revient
+        a.basculer_scene(film);
+        assert_eq!((a.scenes.active, a.ecran.scene.clone()), (None, None));
+    }
+
+    #[test]
+    fn urgence_termine_la_scene_sans_rallumer_un_micro_coupe_par_l_utilisateur() {
+        let mut a = app();
+        let jeu = a.scenes.trouver("jeu").unwrap();
+        a.basculer_scene(jeu);
+        a.urgence();
+        assert_eq!((a.scenes.active, a.ecran.scene.clone()), (None, None));
+        // micro coupé par le Centre : l'urgence le rétablit
+        a.micro.couper(true);
+        a.urgence();
+        assert!(!a.micro.est_coupe());
+    }
+
+    #[test]
+    fn profils_de_mixeur_gardes() {
+        let mut a = app();
+        a.son.moteur.reglages.profils = vec![son::model::Profil { nom: "Soirée".into(), declencheur: String::new(), regles: vec![] }, son::model::Profil { nom: "Valo".into(), declencheur: "valorant".into(), regles: vec![] }];
+        a.jeux.r.fiches = vec![jeux::Fiche { exe: "valorant".into(), son: "discord 80".into(), ..Default::default() }];
+        a.distribuer();
+        let noms: Vec<_> = a.son.moteur.reglages.profils.iter().map(|p| p.nom.as_str()).collect();
+        assert_eq!(noms, ["Soirée", "Valo"]);
     }
 }

@@ -166,3 +166,4 @@ Repli = Fallback
 Aucune = None
 Rétablir le son = Unmute
 Couper le son = Mute
+Réglages remis comme avant le dernier arrêt du Centre = Settings restored to how they were before Centre last stopped

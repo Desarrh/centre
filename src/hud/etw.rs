@@ -173,7 +173,13 @@ unsafe extern "system" fn rappel(ev: *mut EVENT_RECORD) {
 
 pub fn noter(pid: u32, ts: i64, runtime: bool) {
     let Ok(mut g) = PRESENTS.lock() else { return };
-    let p = g.get_or_insert_with(HashMap::new).entry(pid).or_default();
+    let m = g.get_or_insert_with(HashMap::new);
+    // HUD caché : `images()` n'est plus appelé ; on oublie ici les processus muets depuis 10 s
+    if m.len() > 32 && !m.contains_key(&pid) {
+        let f = qpc().1;
+        m.retain(|_, p| ts - p.runtime.back().max(p.noyau.back()).copied().unwrap_or(0) < 10 * f);
+    }
+    let p = m.entry(pid).or_default();
     let q = if runtime { &mut p.runtime } else { &mut p.noyau };
     if q.len() >= MAX {
         q.pop_front();

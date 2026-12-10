@@ -92,7 +92,7 @@ enum Action {
 pub struct Module {
     sys: Box<dyn Systeme>,
     /// plan d'avant (GUID), pour `retablir`
-    avant: Option<String>,
+    pub avant: Option<String>,
     cache: RefCell<Option<(Instant, Vec<(String, String)>, Option<String>)>>,
     min: Minuterie,
     alerte: bool,

@@ -69,7 +69,7 @@ pub struct EnCours {
 
 pub struct Module {
     pub r: Reglages,
-    pub en_cours: Option<EnCours>,
+    pub en_cours: Vec<EnCours>,
     sale: bool,
     /// dernière app au premier plan (pour « ajouter ce jeu »)
     pub dernier: String,
@@ -81,7 +81,7 @@ pub fn cle(exe: &str) -> String {
 
 impl Module {
     pub fn new() -> Self {
-        Module { r: crate::stockage::charger("jeux"), en_cours: None, sale: false, dernier: String::new() }
+        Module { r: crate::stockage::charger("jeux"), en_cours: vec![], sale: false, dernier: String::new() }
     }
 
     /// Reprise unique des profils de Pénombre, Mixeur et HUD.
@@ -146,17 +146,24 @@ impl Module {
         if !matches!(k.as_str(), "centre" | "explorer" | "shellexperiencehost" | "searchhost" | "startmenuexperiencehost") {
             self.dernier = k.clone();
         }
-        if self.en_cours.as_ref().is_some_and(|e| e.pid == pid) {
+        if self.en_cours.iter().any(|e| e.pid == pid) {
             return None;
         }
         let f = self.r.fiches.iter().find(|f| f.exe == k && (!f.affichage.is_empty() || !f.energie.is_empty()))?.clone();
-        self.en_cours = Some(EnCours { pid, exe: k, affichage: !f.affichage.is_empty(), energie: !f.energie.is_empty() });
+        self.en_cours.push(EnCours { pid, exe: k, affichage: !f.affichage.is_empty(), energie: !f.energie.is_empty() });
         Some(f)
     }
 
     /// Fin d'un processus : ce qu'il faut rétablir, si c'était le jeu en cours.
     pub fn fin(&mut self, pid: u32) -> Option<EnCours> {
-        if self.en_cours.as_ref().is_some_and(|e| e.pid == pid) { self.en_cours.take() } else { None }
+        let i = self.en_cours.iter().position(|e| e.pid == pid)?;
+        Some(self.en_cours.remove(i))
+    }
+
+    /// Fiche d'un jeu encore en cours qui demande l'affichage (`true`) ou l'alimentation.
+    pub fn autre(&self, affichage: bool) -> Option<&Fiche> {
+        let e = self.en_cours.iter().rev().find(|e| if affichage { e.affichage } else { e.energie })?;
+        self.r.fiches.iter().find(|f| f.exe == e.exe)
     }
 
     pub fn flush(&mut self) {
@@ -245,7 +252,7 @@ mod tests {
     use crate::son::model::Regle;
 
     fn m() -> Module {
-        Module { r: Reglages::default(), en_cours: None, sale: false, dernier: String::new() }
+        Module { r: Reglages::default(), en_cours: vec![], sale: false, dernier: String::new() }
     }
 
     #[test]

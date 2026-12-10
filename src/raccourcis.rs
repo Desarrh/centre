@@ -116,7 +116,8 @@ pub fn parse(s: &str) -> Option<(u32, u32)> {
         }
     }
     (m != 0).then_some(())?;
-    vk.map(|v| (m, v))
+    // avec Ctrl, la touche Pause envoie « Break » (VK_CANCEL), pas VK_PAUSE
+    vk.map(|v| (m, if v == 0x13 && m & CTRL != 0 { 0x03 } else { v }))
 }
 
 #[cfg(test)]
@@ -126,7 +127,8 @@ mod tests {
     fn analyse() {
         assert_eq!(parse("Ctrl+Alt+S"), Some((3, b'S' as u32)));
         assert_eq!(parse("ctrl+alt+↑"), Some((3, 0x26)));
-        assert_eq!(parse("Ctrl+Alt+Pause"), Some((3, 0x13)));
+        assert_eq!(parse("Ctrl+Alt+Pause"), Some((3, 0x03)));
+        assert_eq!(parse("Alt+Pause"), Some((1, 0x13)));
         assert_eq!(parse("Ctrl+Maj+F5"), Some((6, 0x74)));
         assert_eq!(parse("S"), None);
         assert_eq!(parse("Ctrl+Truc"), None);

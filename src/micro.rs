@@ -18,8 +18,8 @@ pub struct Micro {
 
 pub trait Micros {
     fn liste(&mut self) -> Result<Vec<Micro>, String>;
-    /// coupe ou rétablit tous les micros actifs
-    fn couper(&mut self, c: bool) -> Result<(), String>;
+    /// coupe ou rétablit tous les micros actifs, sauf ceux de `sauf` (identifiants)
+    fn couper(&mut self, c: bool, sauf: &[String]) -> Result<(), String>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -37,8 +37,8 @@ impl Micros for Faux {
     fn liste(&mut self) -> Result<Vec<Micro>, String> {
         Ok(self.0.clone())
     }
-    fn couper(&mut self, c: bool) -> Result<(), String> {
-        self.0.iter_mut().for_each(|m| m.coupe = c);
+    fn couper(&mut self, c: bool, sauf: &[String]) -> Result<(), String> {
+        self.0.iter_mut().filter(|m| !sauf.contains(&m.id)).for_each(|m| m.coupe = c);
         Ok(())
     }
 }
@@ -98,9 +98,12 @@ mod win {
                 })
                 .collect())
         }
-        fn couper(&mut self, c: bool) -> Result<(), String> {
+        fn couper(&mut self, c: bool, sauf: &[String]) -> Result<(), String> {
             let mut err = None;
             for d in appareils()? {
+                if unsafe { d.GetId() }.map(texte).is_ok_and(|id| sauf.contains(&id)) {
+                    continue;
+                }
                 let r = unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }.and_then(|v| unsafe { v.SetMute(c, std::ptr::null()) });
                 if let Err(e) = r {
                     err = Some(es(e));
@@ -319,6 +322,10 @@ pub struct Module {
     test: bool,
     sale: bool,
     lu: Instant,
+    /// micros déjà coupés avant que le Centre coupe tout
+    deja: Vec<String>,
+    /// la coupure en cours vient du Centre
+    par_centre: bool,
 }
 
 impl Module {
@@ -334,7 +341,7 @@ impl Module {
                 }
             }
         };
-        let mut m = Module { micros, liste: vec![], r: stockage::charger("micro"), coupe: false, parole: false, test: test || socle::testmode::enabled(), sale: false, lu: Instant::now() };
+        let mut m = Module { micros, liste: vec![], r: stockage::charger("micro"), coupe: false, parole: false, test: test || socle::testmode::enabled(), sale: false, lu: Instant::now(), deja: vec![], par_centre: false };
         m.relire();
         m.voyant();
         m
@@ -370,8 +377,13 @@ impl Module {
 
     pub fn couper(&mut self, c: bool) -> String {
         self.parole = false;
-        let err = self.micros.couper(c).err();
+        // micros déjà coupés par l'utilisateur avant nous : on n'y touchera pas en rétablissant
+        if c && !self.coupe {
+            self.deja = self.liste.iter().filter(|m| m.coupe).map(|m| m.id.clone()).collect();
+        }
+        let err = self.micros.couper(c, if c { &[] } else { &self.deja }).err();
         self.coupe = c;
+        self.par_centre = c;
         self.relire();
         self.voyant();
         match err {
@@ -390,7 +402,7 @@ impl Module {
             return;
         }
         self.parole = appuye;
-        if let Err(e) = self.micros.couper(!appuye) {
+        if let Err(e) = self.micros.couper(!appuye, &self.deja) {
             avis::erreur(tr!("Micro : {e}", e = e));
         }
         self.voyant();
@@ -407,8 +419,11 @@ impl Module {
         if n == 0 { format!("{etat} · {}", tr!("Aucun micro")) } else { format!("{etat} · {}", tr!("{n} micro|{n} micros", n = n)) }
     }
 
+    /// Rétablit seulement si c'est le Centre qui a coupé (jamais un micro coupé par l'utilisateur).
     pub fn urgence(&mut self) {
-        self.couper(false);
+        if self.par_centre {
+            self.couper(false);
+        }
     }
 
     pub fn cli(&mut self, _args: &[String]) -> Option<Result<String, String>> {

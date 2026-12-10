@@ -252,6 +252,17 @@ impl Module {
         Some(self.revenir())
     }
 
+    /// Le Centre a-t-il changé le mode (à rétablir après un plantage) ?
+    pub fn change(&self) -> bool {
+        self.avant.is_some()
+    }
+
+    /// Retour au mode enregistré dans Windows, sans condition (reprise après un plantage).
+    pub fn revenir_defaut(&mut self) {
+        self.avant = None;
+        let _ = self.revenir();
+    }
+
     fn revenir(&mut self) -> String {
         match self.ecran.defaut() {
             Ok(()) => tr!("Affichage rétabli").into(),

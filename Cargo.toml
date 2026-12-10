@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [workspace]
 members = [".", "relais/penombre", "relais/mixeur", "relais/hud"]
+default-members = [".", "relais/penombre", "relais/mixeur", "relais/hud"]
 
 [dependencies]
 egui = "0.37.0"

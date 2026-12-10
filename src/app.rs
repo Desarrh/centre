@@ -79,11 +79,13 @@ pub struct Reglages {
     pub onglet: Onglet,
     pub raccourcis: Vec<(Act, String)>,
     pub demarrage_windows: bool,
+    /// dernière recherche de mise à jour (secondes Unix)
+    pub derniere_maj: u64,
 }
 
 impl Default for Reglages {
     fn default() -> Self {
-        Reglages { sombre: None, langue: String::new(), onglet: Onglet::Accueil, raccourcis: raccourcis::defauts(), demarrage_windows: true }
+        Reglages { sombre: None, langue: String::new(), onglet: Onglet::Accueil, raccourcis: raccourcis::defauts(), demarrage_windows: true, derniere_maj: 0 }
     }
 }
 
@@ -519,7 +521,10 @@ impl App {
 
     pub fn on_show(&mut self) {
         self.son.on_show();
-        if socle::update::due(0) && self.maj_rx.is_none() && !socle::testmode::enabled() {
+        // au plus une recherche par 24 h (le Centre reste lancé des jours)
+        if socle::update::due(self.r.derniere_maj) && self.maj_rx.is_none() && !socle::testmode::enabled() {
+            self.r.derniere_maj = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            self.sale = true;
             let (tx, rx) = std::sync::mpsc::channel();
             self.maj_rx = Some(rx);
             std::thread::spawn(move || {
@@ -627,10 +632,9 @@ impl App {
     // --- dessin -----------------------------------------------------------------------------
 
     pub fn frame(&mut self, ui: &mut Ui) {
-        if let Some(rx) = &self.maj_rx {
-            if let Ok(r) = rx.try_recv() {
-                self.maj = r;
-            }
+        if let Some(r) = self.maj_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.maj = r;
+            self.maj_rx = None;
         }
         for (g, t) in avis::prendre() {
             match g {

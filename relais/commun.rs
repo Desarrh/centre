@@ -24,7 +24,7 @@ pub fn relayer(nom: &str) {
     // SAFETY : sans effet si l'appelant n'a pas de console.
     unsafe { AttachConsole(u32::MAX) };
     let Some(exe) = centre() else {
-        eprintln!("Centre introuvable (attendu : <Dev>\centre\dist\Centre.exe)");
+        eprintln!(r"Centre introuvable (attendu : <Dev>\centre\dist\Centre.exe)");
         std::process::exit(1);
     };
     let code = std::process::Command::new(exe)

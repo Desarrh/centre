@@ -1,0 +1,37 @@
+# Centre
+
+All the PC's hardware settings in one Windows app: one exe in the background, one tray icon, one large panel with tabs. Written in Rust (egui, CPU rendering), French and English (hand-written), portable, no admin rights, ~0 % CPU at rest.
+
+Centre replaces three earlier apps and keeps their commands working:
+
+| Tab | What it does | Was |
+|---|---|---|
+| **Screen** | Dims far below what Windows allows, warm/red tint, "no blue", automatic evening/night levels | Pénombre |
+| **Sound** | Per-app volume, output switching, auto switch to the headset when it is plugged in | Mixeur |
+| **Mic** | Mute every mic with one shortcut, on-screen indicator, push-to-talk | new |
+| **Gaming** | In-game overlay (FPS via ETW, no injection), game mode, per-game profiles | HUD |
+| **Display** | Resolution and refresh rate in one click, or per game | new |
+| **Power** | Power plan per game or scene, sleep timer (in N min, at a time, at the end of the video), keep-awake | new |
+
+**Scenes** apply several settings at once (Gaming, Movie, Bedtime, Work); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD.
+
+## Shortcuts (all configurable)
+
+`Ctrl+Alt+C` open/close · `Ctrl+Alt+End` next screen level · `Ctrl+Alt+↑/↓` brighter/dimmer · `Ctrl+Alt+S` next audio output · `Ctrl+Alt+H` HUD · `Ctrl+Alt+M` mic · `Ctrl+Alt+G` game mode · `Ctrl+Alt+Pause` **panic: everything back to normal** · scroll on the tray icon: master volume · `Ctrl+K` command palette · `F1` help.
+
+## Command line
+
+```
+Centre.exe --scene <jeu|film|dodo|travail>
+Centre.exe --urgence
+Centre.exe --micro <basculer|couper|activer>
+Centre.exe --hud <basculer|afficher|masquer>
+Centre.exe --mode <2560x1440@144|retablir>
+Centre.exe --alimentation <name|retablir>   --veille-dans <min>   --veille-fin-video   --annuler-veille
+Centre.exe --anti-veille <min|non>
+Centre.exe --etat --json
+```
+
+The old executables `Penombre.exe`, `Mixeur.exe` and `Hud.exe` are kept as tiny relays at their old paths: Stream Deck buttons, the launcher and other apps keep calling them with the same arguments, and the relay passes them to Centre.
+
+License: GPL-3.0-or-later.

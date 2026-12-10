@@ -6,7 +6,7 @@
 //! « Utilisateurs du journal de performances » (S-1-5-32-559). Sinon : `Etat::Refuse`, et le
 //! HUD s'affiche sans images par seconde.
 
-use crate::images::{self, Images};
+use super::images::{self, Images};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};

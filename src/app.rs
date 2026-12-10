@@ -362,8 +362,11 @@ impl App {
         m.push(tray::Item::new(menu::QUITTER, tr!("Quitter le Centre")));
         tray::set_menu(m);
         let mut tip = format!("Centre — {} · {}", self.ecran.resume(), self.son.resume());
+        if let Some(i) = self.scenes.active {
+            tip.push_str(&format!(" · {}", tr!("scène {s}", s = self.scenes.nom(i))));
+        }
         if self.micro.est_coupe() {
-            tip.push_str(tr!(" · micro coupé"));
+            tip.push_str(&format!(" · {}", tr!("micro coupé")));
         }
         if tip != self.tip {
             tray::set_tip(&tip);
@@ -688,7 +691,7 @@ impl App {
                 }
                 let actif = self.scenes.active == Some(i);
                 let texte = if jeu_seul { tr!("Mode jeu").to_string() } else { tr!(&s.nom).to_string() };
-                let b = egui::Button::selectable(actif, egui::RichText::new(texte).size(15.0));
+                let b = egui::Button::new(egui::RichText::new(texte).size(15.0).color(if actif { pal.on_accent } else { pal.text })).fill(if actif { pal.accent } else { pal.surface }).corner_radius(12);
                 let mut r = ui.add_sized([150.0, 44.0], b);
                 if s.id == "jeu" {
                     let k = self.r.raccourcis.iter().find(|(a, _)| *a == Act::ModeJeu).map(|(_, t)| socle::i18n::keys(t)).unwrap_or_default();
@@ -713,23 +716,23 @@ impl App {
         self.boutons_scenes(ui, pal, false);
         ui.add_space(14.0);
         let mut aller = None;
+        let lc = ((ui.available_width() - 14.0) / 2.0 - 28.0).clamp(300.0, 520.0);
         let carte = |ui: &mut Ui, o: Onglet, resume: String, aller: &mut Option<Onglet>, corps: &mut dyn FnMut(&mut Ui)| {
             egui::Frame::new().fill(pal.surface).corner_radius(12).inner_margin(egui::Margin::same(14)).show(ui, |ui| {
-                ui.set_width(330.0);
-                ui.set_min_height(120.0);
-                ui.horizontal(|ui| {
+                ui.set_width(lc);
+                ui.set_min_height(110.0);
+                ui.vertical(|ui| {
                     if ui.add(egui::Label::new(egui::RichText::new(o.nom()).size(15.0).color(pal.text)).sense(egui::Sense::click())).on_hover_text(tr!("Ouvrir l'onglet")).clicked() {
                         *aller = Some(o);
                     }
+                    ui.add(egui::Label::new(egui::RichText::new(resume).size(12.5).color(pal.muted)).truncate());
+                    ui.add_space(6.0);
+                    corps(ui);
                 });
-                ui.add(egui::Label::new(egui::RichText::new(resume).size(12.5).color(pal.muted)).truncate());
-                ui.add_space(6.0);
-                corps(ui);
             });
         };
         let mut t = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(14.0, 14.0);
+        egui::Grid::new("cartes").num_columns(2).spacing([14.0, 14.0]).show(ui, |ui| {
             let resume = self.ecran.resume();
             let actuel = self.ecran.niveau_actuel();
             let niveaux: Vec<String> = self.ecran.r.niveaux.iter().map(|n| n.nom.clone()).collect();
@@ -753,6 +756,7 @@ impl App {
             if sortie {
                 t = Some(self.son.sortie_suivante());
             }
+            ui.end_row();
             let coupe = self.micro.est_coupe();
             let mut micro = false;
             carte(ui, Onglet::Micro, self.micro.resume(), &mut aller, &mut |ui| {
@@ -768,6 +772,7 @@ impl App {
             if hud {
                 t = Some(self.hud.basculer());
             }
+            ui.end_row();
             carte(ui, Onglet::Affichage, self.affichage.resume(), &mut aller, &mut |_| {});
             let mut veille = None;
             carte(ui, Onglet::Energie, self.energie.resume(), &mut aller, &mut |ui| {
@@ -810,7 +815,7 @@ impl App {
         }
         ui.add_space(12.0);
         socle::ui::section_header(ui, pal, tr!("RACCOURCIS GLOBAUX"));
-        ui.label(egui::RichText::new(tr!("Exemples : Ctrl+Alt+S, Ctrl+Maj+F5. Vide = désactivé.")).size(12.0).color(pal.muted));
+        ui.label(egui::RichText::new(tr!("Exemples : Ctrl+Alt+S, Ctrl+Maj+F5. Laisser vide pour désactiver.")).size(12.0).color(pal.muted));
         self.touches.resize(self.r.raccourcis.len(), String::new());
         let mut change = false;
         egui::Grid::new("raccourcis").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {

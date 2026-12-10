@@ -193,7 +193,7 @@ impl Module {
             (Some(c), false) if c.t < 1.0 => tr!("{nom} (transition {t} %)", nom = nom, t = (c.t * 100.0) as u32),
             (Some(c), m) => {
                 let suite = tr!("{niveau} à {h}", niveau = nom_niveau(&self.r.niveaux[c.prochaine.1].nom), h = heure(c.prochaine.0));
-                format!("{nom}{} · {suite}", if m { tr!(" (manuel)") } else { "" })
+                if m { format!("{nom} ({}) · {suite}", tr!("manuel")) } else { format!("{nom} · {suite}") }
             }
             (None, _) => nom,
         }

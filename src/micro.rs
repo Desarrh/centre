@@ -1,41 +1,553 @@
 //! Micro : couper tous les micros d'un raccourci, voyant à l'écran, « maintenir pour parler ».
-//! (Ébauche : implémentation à venir.)
+//! Règle n° 0 : en mode test et dans les tests, seul `Faux` est utilisé, aucune fenêtre n'est créée.
 
+use crate::{avis, raccourcis, stockage, tray};
+use egui::{Button, Color32, RichText, vec2};
+use serde::{Deserialize, Serialize};
 use socle::theme::Palette as Colors;
-use std::time::Duration;
+use socle::tr;
+use std::time::{Duration, Instant};
+
+/// Un micro actif.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Micro {
+    pub id: String,
+    pub nom: String,
+    pub coupe: bool,
+}
+
+pub trait Micros {
+    fn liste(&mut self) -> Result<Vec<Micro>, String>;
+    /// coupe ou rétablit tous les micros actifs
+    fn couper(&mut self, c: bool) -> Result<(), String>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Faux : état en mémoire.
+
+pub struct Faux(Vec<Micro>);
+
+impl Faux {
+    pub fn new(noms: &[&str]) -> Self {
+        Faux(noms.iter().map(|n| Micro { id: n.to_lowercase(), nom: n.to_string(), coupe: false }).collect())
+    }
+}
+
+impl Micros for Faux {
+    fn liste(&mut self) -> Result<Vec<Micro>, String> {
+        Ok(self.0.clone())
+    }
+    fn couper(&mut self, c: bool) -> Result<(), String> {
+        self.0.iter_mut().for_each(|m| m.coupe = c);
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Win : WASAPI (points de capture actifs).
+
+struct Win;
+
+mod win {
+    use super::{Micro, Micros, Win};
+    use crate::son::audio::wasapi;
+    use std::ffi::c_void;
+    use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+    use windows::Win32::Media::Audio::{DEVICE_STATE_ACTIVE, IMMDevice, eCapture};
+    use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoTaskMemFree, STGM_READ};
+    use windows::core::PWSTR;
+
+    fn es(e: windows::core::Error) -> String {
+        e.to_string()
+    }
+
+    fn texte(p: PWSTR) -> String {
+        unsafe {
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as *const c_void));
+            s
+        }
+    }
+
+    fn appareils() -> Result<Vec<IMMDevice>, String> {
+        wasapi::com()?;
+        unsafe {
+            let col = wasapi::enumerator().map_err(es)?.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE).map_err(es)?;
+            Ok((0..col.GetCount().map_err(es)?).filter_map(|i| col.Item(i).ok()).collect())
+        }
+    }
+
+    fn nom(d: &IMMDevice) -> windows::core::Result<String> {
+        unsafe {
+            let mut v = d.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)?;
+            let s = PropVariantToStringAlloc(&v).map(texte);
+            let _ = PropVariantClear(&mut v);
+            s
+        }
+    }
+
+    impl Micros for Win {
+        fn liste(&mut self) -> Result<Vec<Micro>, String> {
+            Ok(appareils()?
+                .iter()
+                .filter_map(|d| unsafe {
+                    let v: IAudioEndpointVolume = d.Activate(CLSCTX_ALL, None).ok()?;
+                    Some(Micro { id: d.GetId().map(texte).ok()?, nom: nom(d).unwrap_or_default(), coupe: v.GetMute().ok()?.as_bool() })
+                })
+                .collect())
+        }
+        fn couper(&mut self, c: bool) -> Result<(), String> {
+            let mut err = None;
+            for d in appareils()? {
+                let r = unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }.and_then(|v| unsafe { v.SetMute(c, std::ptr::null()) });
+                if let Err(e) = r {
+                    err = Some(es(e));
+                }
+            }
+            err.map_or(Ok(()), Err)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Voyant : petite fenêtre GDI à part (thread et boucle de messages propres), sans focus ni clic.
+
+mod voyant {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+    use windows_sys::Win32::Foundation::*;
+    use windows_sys::Win32::Graphics::Gdi::*;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+    /// 0 caché, 1 rouge (coupé), 2 vert (parole)
+    static ETAT: AtomicU32 = AtomicU32::new(0);
+    /// 0 haut gauche, 1 haut droite, 2 bas gauche, 3 bas droite
+    static COIN: AtomicU32 = AtomicU32::new(1);
+    static HWND_V: AtomicIsize = AtomicIsize::new(0);
+    static LANCE: AtomicBool = AtomicBool::new(false);
+    static TEXTE: Mutex<String> = Mutex::new(String::new());
+    const WM_MAJ: u32 = WM_APP + 1;
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn texte() -> String {
+        TEXTE.lock().map(|t| t.clone()).unwrap_or_default()
+    }
+
+    fn police() -> HFONT {
+        let k = unsafe { GetDpiForSystem() } as i32;
+        unsafe { CreateFontW(-(13 * k / 72), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr()) }
+    }
+
+    /// Met à jour l'état voulu ; la fenêtre n'est créée qu'au premier besoin.
+    pub fn maj(etat: u32, coin: u32, texte: &str) {
+        if etat == 0 && !LANCE.load(Ordering::Relaxed) {
+            return;
+        }
+        ETAT.store(etat, Ordering::Relaxed);
+        COIN.store(coin, Ordering::Relaxed);
+        if let Ok(mut t) = TEXTE.lock() {
+            *t = texte.to_string();
+        }
+        if !LANCE.swap(true, Ordering::Relaxed) {
+            let _ = std::thread::Builder::new().name("voyant-micro".into()).spawn(|| unsafe { boucle() });
+            return;
+        }
+        let h = HWND_V.load(Ordering::Relaxed);
+        if h != 0 {
+            unsafe { PostMessageW(h as HWND, WM_MAJ, 0, 0) };
+        }
+    }
+
+    /// Taille, position et visibilité d'après l'état courant.
+    unsafe fn appliquer(hwnd: HWND) {
+        unsafe {
+            if ETAT.load(Ordering::Relaxed) == 0 {
+                ShowWindow(hwnd, SW_HIDE);
+                return;
+            }
+            let k = GetDpiForSystem() as i32;
+            let u = |n: i32| n * k / 96;
+            let dc = GetDC(hwnd);
+            let f = police();
+            let old = SelectObject(dc, f as _);
+            let w = wide(&texte());
+            let mut sz = SIZE { cx: 0, cy: 0 };
+            GetTextExtentPoint32W(dc, w.as_ptr(), w.len() as i32 - 1, &mut sz);
+            SelectObject(dc, old);
+            DeleteObject(f as _);
+            ReleaseDC(hwnd, dc);
+            let h = sz.cy + u(14);
+            let l = h + sz.cx + u(16);
+            let (g, t, d, b) = crate::tray::zone_travail();
+            let m = u(12);
+            let c = COIN.load(Ordering::Relaxed);
+            let x = if c % 2 == 0 { g + m } else { d - l - m };
+            let y = if c < 2 { t + m } else { b - h - m };
+            SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, l + 1, h + 1, h, h), 1);
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, l, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            InvalidateRect(hwnd, std::ptr::null(), 1);
+        }
+    }
+
+    unsafe fn dessiner(hwnd: HWND) {
+        unsafe {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let dc = BeginPaint(hwnd, &mut ps);
+            let mut r: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut r);
+            // COLORREF = 0x00BBGGRR : rouge #E53B3B, vert #00D400
+            let fond = CreateSolidBrush(if ETAT.load(Ordering::Relaxed) == 2 { 0x0000_D400 } else { 0x003B_3BE5 });
+            FillRect(dc, &r, fond);
+            DeleteObject(fond as _);
+            let blanc = 0x00FF_FFFF;
+            let k = GetDpiForSystem() as i32;
+            let u = |n: i32| n * k / 96;
+            let h = r.bottom;
+            // icône micro : corps, arc, pied ; barrée tant qu'il est coupé
+            let s = h - u(14);
+            let (cx, y0) = (h / 2, u(7));
+            let stylo = CreatePen(PS_SOLID, u(2), blanc);
+            let vieux_stylo = SelectObject(dc, stylo as _);
+            let pinceau = CreateSolidBrush(blanc);
+            let vieux = SelectObject(dc, pinceau as _);
+            RoundRect(dc, cx - s / 6, y0, cx + s / 6, y0 + s * 11 / 20, s / 3, s / 3);
+            SelectObject(dc, GetStockObject(NULL_BRUSH));
+            Arc(dc, cx - s * 3 / 10, y0 + s * 3 / 20, cx + s * 3 / 10, y0 + s * 17 / 20, cx - s * 3 / 10, y0 + s / 2, cx + s * 3 / 10, y0 + s / 2);
+            MoveToEx(dc, cx, y0 + s * 17 / 20, std::ptr::null_mut());
+            LineTo(dc, cx, y0 + s);
+            if ETAT.load(Ordering::Relaxed) == 1 {
+                let large = CreatePen(PS_SOLID, u(3), blanc);
+                SelectObject(dc, large as _);
+                MoveToEx(dc, cx - s / 2, y0 + s / 12, std::ptr::null_mut());
+                LineTo(dc, cx + s / 2, y0 + s);
+                SelectObject(dc, stylo as _);
+                DeleteObject(large as _);
+            }
+            SelectObject(dc, vieux);
+            SelectObject(dc, vieux_stylo);
+            DeleteObject(pinceau as _);
+            DeleteObject(stylo as _);
+            // texte
+            let f = police();
+            let old = SelectObject(dc, f as _);
+            SetBkMode(dc, TRANSPARENT as _);
+            SetTextColor(dc, blanc);
+            let mut t = wide(&texte());
+            let mut zone = RECT { left: h, top: 0, right: r.right - u(8), bottom: h };
+            DrawTextW(dc, t.as_mut_ptr(), -1, &mut zone, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            SelectObject(dc, old);
+            DeleteObject(f as _);
+            EndPaint(hwnd, &ps);
+        }
+    }
+
+    unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        unsafe {
+            match msg {
+                WM_PAINT => {
+                    dessiner(hwnd);
+                    0
+                }
+                WM_MAJ | WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
+                    appliquer(hwnd);
+                    0
+                }
+                WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+                _ => DefWindowProcW(hwnd, msg, wp, lp),
+            }
+        }
+    }
+
+    unsafe fn boucle() {
+        unsafe {
+            let inst = GetModuleHandleW(std::ptr::null());
+            let classe = wide("CentreVoyantMicro");
+            let wc = WNDCLASSW { lpfnWndProc: Some(proc_), hInstance: inst, lpszClassName: classe.as_ptr(), ..std::mem::zeroed() };
+            RegisterClassW(&wc);
+            let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            let h = CreateWindowExW(ex, classe.as_ptr(), wide("").as_ptr(), WS_POPUP, 0, 0, 10, 10, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
+            if h.is_null() {
+                LANCE.store(false, Ordering::Relaxed);
+                return;
+            }
+            SetLayeredWindowAttributes(h, 0, 235, LWA_ALPHA);
+            HWND_V.store(h as isize, Ordering::Relaxed);
+            appliquer(h);
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Module
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+struct Reglages {
+    voyant: bool,
+    /// 0 haut gauche, 1 haut droite, 2 bas gauche, 3 bas droite
+    coin: u32,
+    /// vide : désactivé
+    touche_parler: String,
+}
+
+impl Default for Reglages {
+    fn default() -> Self {
+        Reglages { voyant: true, coin: 1, touche_parler: String::new() }
+    }
+}
 
 pub struct Module {
+    micros: Box<dyn Micros>,
+    liste: Vec<Micro>,
+    r: Reglages,
+    /// état voulu par le Centre
     coupe: bool,
+    /// touche « parler » tenue : micros rétablis le temps de la parole
+    parole: bool,
+    test: bool,
+    sale: bool,
+    lu: Instant,
 }
 
 impl Module {
-    pub fn new(_test: bool) -> Self {
-        Module { coupe: false }
+    pub fn new(test: bool) -> Self {
+        let micros: Box<dyn Micros> = if test {
+            Box::new(Faux::new(&["Micro casque", "Micro webcam"]))
+        } else {
+            match crate::son::audio::wasapi::com() {
+                Ok(()) => Box::new(Win),
+                Err(e) => {
+                    avis::erreur(tr!("Micro : {e}", e = e));
+                    Box::new(Faux::new(&[]))
+                }
+            }
+        };
+        let mut m = Module { micros, liste: vec![], r: stockage::charger("micro"), coupe: false, parole: false, test: test || socle::testmode::enabled(), sale: false, lu: Instant::now() };
+        m.relire();
+        m.voyant();
+        m
     }
+
+    /// Relit les micros ; l'état voulu suit la réalité (« tous coupés »), sauf pendant la parole.
+    fn relire(&mut self) {
+        self.lu = Instant::now();
+        match self.micros.liste() {
+            Ok(l) => self.liste = l,
+            Err(e) => avis::erreur(tr!("Micro : {e}", e = e)),
+        }
+        if !self.parole && !self.liste.is_empty() {
+            self.coupe = self.liste.iter().all(|m| m.coupe);
+        }
+    }
+
+    fn voyant(&self) {
+        if self.test {
+            return;
+        }
+        let (etat, texte) = match (self.coupe && self.r.voyant, self.parole) {
+            (false, _) => (0, ""),
+            (true, false) => (1, tr!("Micro coupé")),
+            (true, true) => (2, tr!("Micro ouvert")),
+        };
+        voyant::maj(etat, self.r.coin, texte);
+    }
+
     pub fn est_coupe(&self) -> bool {
         self.coupe
     }
+
     pub fn couper(&mut self, c: bool) -> String {
+        self.parole = false;
+        let err = self.micros.couper(c).err();
         self.coupe = c;
-        String::new()
+        self.relire();
+        self.voyant();
+        match err {
+            Some(e) => tr!("Micro : {e}", e = e),
+            None => (if c { tr!("Micro coupé") } else { tr!("Micro actif") }).to_string(),
+        }
     }
+
     pub fn basculer(&mut self) -> String {
         self.couper(!self.coupe)
     }
-    pub fn parler(&mut self, _appuye: bool) {}
+
+    /// Maintenir pour parler : rétablit les micros tant que la touche est tenue, puis les recoupe.
+    pub fn parler(&mut self, appuye: bool) {
+        if !self.coupe || appuye == self.parole {
+            return;
+        }
+        self.parole = appuye;
+        if let Err(e) = self.micros.couper(!appuye) {
+            avis::erreur(tr!("Micro : {e}", e = e));
+        }
+        self.voyant();
+    }
+
+    /// Touche virtuelle de « parler » (0 : aucune ou inconnue).
     pub fn touche_parler(&self) -> u32 {
-        0
+        raccourcis::touche(&self.r.touche_parler).unwrap_or(0)
     }
+
     pub fn resume(&self) -> String {
-        String::new()
+        let n = self.liste.len();
+        let etat = if self.coupe { tr!("Micro coupé") } else { tr!("Micro actif") };
+        if n == 0 { format!("{etat} · {}", tr!("Aucun micro")) } else { format!("{etat} · {}", tr!("{n} micro|{n} micros", n = n)) }
     }
-    pub fn urgence(&mut self) {}
+
+    pub fn urgence(&mut self) {
+        self.couper(false);
+    }
+
     pub fn cli(&mut self, _args: &[String]) -> Option<Result<String, String>> {
         None
     }
-    pub fn ui(&mut self, _ui: &mut egui::Ui, _pal: &Colors) {}
+
+    pub fn ui(&mut self, ui: &mut egui::Ui, pal: &Colors) {
+        if self.lu.elapsed() > Duration::from_secs(1) {
+            self.relire();
+            self.voyant();
+        }
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+        let largeur = ui.available_width().min(720.0);
+
+        let (texte, fond) = if self.coupe { (tr!("Rétablir le micro"), Color32::from_rgb(0xE5, 0x3B, 0x3B)) } else { (tr!("Couper le micro"), pal.soft) };
+        let couleur = if self.coupe { Color32::WHITE } else { pal.text };
+        if ui.add_sized([largeur, 56.0], Button::new(RichText::new(texte).size(18.0).color(couleur)).fill(fond)).clicked() {
+            let t = self.basculer();
+            avis::info(t);
+        }
+        ui.add_space(12.0);
+
+        socle::ui::section_header(ui, pal, tr!("MICROS"));
+        for m in &self.liste {
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(vec2(largeur - 110.0, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_width(largeur - 110.0);
+                    ui.add(egui::Label::new(&m.nom).truncate());
+                });
+                let (t, c) = if m.coupe { (tr!("coupé"), Color32::from_rgb(0xE5, 0x3B, 0x3B)) } else { (tr!("actif"), pal.muted) };
+                ui.label(RichText::new(t).color(c));
+            });
+        }
+        if self.liste.is_empty() {
+            ui.label(RichText::new(tr!("Aucun micro actif")).color(pal.muted));
+        }
+        ui.add_space(16.0);
+
+        socle::ui::section_header(ui, pal, tr!("VOYANT"));
+        ui.label(RichText::new(tr!("Un badge rouge reste affiché dans un coin de l'écran tant que le micro est coupé.")).size(12.0).color(pal.muted));
+        let mut change = false;
+        let mut v = usize::from(!self.r.voyant);
+        if socle::ui::segmented(ui, pal, &mut v, &[(None, tr!("Affiché")), (None, tr!("Masqué"))]) {
+            self.r.voyant = v == 0;
+            change = true;
+        }
+        let mut c = self.r.coin as usize;
+        if socle::ui::segmented(ui, pal, &mut c, &[(None, tr!("Haut gauche")), (None, tr!("Haut droite")), (None, tr!("Bas gauche")), (None, tr!("Bas droite"))]) {
+            self.r.coin = c as u32;
+            change = true;
+        }
+        ui.add_space(16.0);
+
+        socle::ui::section_header(ui, pal, tr!("MAINTENIR POUR PARLER"));
+        ui.label(RichText::new(tr!("Quand le micro est coupé, il est rétabli tant que tu tiens cette touche (ex. Souris5, F13, VerrMaj). Laisse vide pour désactiver.")).size(12.0).color(pal.muted));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(tr!("Touche")).color(pal.muted));
+            let avant = self.touche_parler();
+            if ui.add(egui::TextEdit::singleline(&mut self.r.touche_parler).desired_width(140.0)).changed() {
+                change = true;
+                if self.touche_parler() != avant && !self.test {
+                    tray::set_parler(self.touche_parler());
+                }
+            }
+            if !self.r.touche_parler.trim().is_empty() && self.touche_parler() == 0 {
+                ui.label(RichText::new(tr!("Touche inconnue")).color(pal.del));
+            }
+        });
+        if change {
+            self.sale = true;
+            self.voyant();
+        }
+    }
+
     pub fn tick(&mut self) -> Option<Duration> {
         None
     }
-    pub fn flush(&mut self) {}
+
+    pub fn flush(&mut self) {
+        if self.sale {
+            self.sale = false;
+            if let Err(e) = stockage::sauver("micro", &self.r) {
+                avis::erreur(e);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actifs(m: &mut Module) -> usize {
+        m.micros.liste().unwrap().iter().filter(|x| !x.coupe).count()
+    }
+
+    #[test]
+    fn couper_et_basculer() {
+        let mut m = Module::new(true);
+        assert!(!m.est_coupe());
+        assert_eq!(m.basculer(), tr!("Micro coupé"));
+        assert!(m.est_coupe());
+        assert_eq!(actifs(&mut m), 0);
+        assert_eq!(m.basculer(), tr!("Micro actif"));
+        assert_eq!(actifs(&mut m), 2);
+    }
+
+    #[test]
+    fn parler_retablit_puis_recoupe() {
+        let mut m = Module::new(true);
+        m.parler(true); // pas coupé : rien à faire
+        assert!(!m.parole);
+        m.couper(true);
+        m.parler(true);
+        assert!(m.est_coupe());
+        assert_eq!(actifs(&mut m), 2);
+        m.parler(false);
+        assert_eq!(actifs(&mut m), 0);
+        assert!(m.est_coupe());
+    }
+
+    #[test]
+    fn urgence_retablit() {
+        let mut m = Module::new(true);
+        m.couper(true);
+        m.urgence();
+        assert!(!m.est_coupe());
+        assert_eq!(actifs(&mut m), 2);
+    }
+
+    #[test]
+    fn touche_et_resume() {
+        let mut m = Module::new(true);
+        assert_eq!(m.touche_parler(), 0);
+        m.r.touche_parler = "Souris5".into();
+        assert_eq!(m.touche_parler(), 0x06);
+        m.r.touche_parler = "n'importe quoi".into();
+        assert_eq!(m.touche_parler(), 0);
+        assert!(m.resume().contains('2'));
+    }
 }

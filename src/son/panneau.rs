@@ -117,8 +117,8 @@ impl Module {
     /// Une ligne pour l'infobulle et l'accueil : sortie et volume.
     pub fn resume(&self) -> String {
         let s = self.sorties.iter().find(|s| s.defaut).map(|s| nom_court(&s.nom)).unwrap_or(tr!("aucune sortie"));
-        let m = if self.general.1 { tr!(" (muet)") } else { "" };
-        format!("{s} · {}{m}", arrondi_pct(self.general.0))
+        let v = arrondi_pct(self.general.0);
+        if self.general.1 { format!("{s} · {v} ({})", tr!("muet")) } else { format!("{s} · {v}") }
     }
 
     pub fn on_show(&mut self) {

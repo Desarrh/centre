@@ -8,8 +8,6 @@ mod avis;
 mod cli;
 mod ecran;
 mod energie;
-#[cfg(test)]
-mod essai;
 mod hud;
 mod jeux;
 mod micro;
@@ -571,3 +569,6 @@ fn main() {
     let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, start_hidden, cachee_a: None, frames: 0, textures: None, args };
     let _ = event_loop.run_app(&mut runner);
 }
+
+#[cfg(test)]
+mod essai;

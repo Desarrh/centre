@@ -1,2 +1,168 @@
 @nom = English
 # Centre : textes anglais écrits à la main (clé = texte français).
+
+# --- onglets et panneau ---
+Accueil = Home
+Écran = Screen
+Son = Sound
+Jeu = Gaming
+Affichage = Display
+Énergie = Power
+Réglages = Settings
+Aller à : {o} = Go to: {o}
+Onglets = Tabs
+Scènes = Scenes
+Actions = Actions
+Thème clair / sombre = Light / dark theme
+Fenêtre = Window
+Aide = Help
+Fermer le panneau = Close the panel
+Molette sur l'icône : volume général = Scroll on the tray icon: master volume
+Palette de commandes (Ctrl+K) = Command palette (Ctrl+K)
+Aide (F1) = Help (F1)
+Quitter le Centre (tout revient à la normale) = Quit Centre (everything goes back to normal)
+Ouvrir l'onglet = Open this tab
+GÉNÉRAL = GENERAL
+Démarrer avec Windows = Start with Windows
+RACCOURCIS GLOBAUX = GLOBAL SHORTCUTS
+Exemples : Ctrl+Alt+S, Ctrl+Maj+F5. Laisser vide pour désactiver. = For example: Ctrl+Alt+S, Ctrl+Shift+F5. Leave empty to turn off.
+Raccourci invalide : « {k} » (ex. Ctrl+Alt+S) = Invalid shortcut: “{k}” (e.g. Ctrl+Alt+S)
+Raccourci {k} ({a}) déjà pris par une autre app = Shortcut {k} ({a}) is already used by another app
+Réglages repris de : {a} = Settings imported from: {a}
+Audio indisponible : {e} = Audio unavailable: {e}
+
+# --- menu de l'icône, infobulle ---
+Ouvrir le Centre = Open Centre
+Sortie audio suivante = Next audio output
+Micro coupé = Mic muted
+micro coupé = mic muted
+Afficher ou masquer le HUD = Show or hide the HUD
+Urgence : tout remettre à la normale = Panic: put everything back to normal
+Quitter le Centre = Quit Centre
+Tout est remis à la normale = Everything is back to normal
+
+# --- raccourcis ---
+Ouvrir ou fermer le Centre = Open or close Centre
+Écran : niveau suivant = Screen: next level
+Écran : plus lumineux = Screen: brighter
+Écran : plus sombre = Screen: dimmer
+Son : sortie suivante = Sound: next output
+Couper ou rétablir le micro = Mute or unmute the mic
+Mode jeu = Game mode
+
+# --- scènes ---
+Film = Movie
+Dodo = Bedtime
+Travail = Work
+Scène {s} = {s} scene
+scène {s} = {s} scene
+Scène {s} terminée = {s} scene ended
+Scène active : {s}. Un deuxième clic la termine et remet tout comme avant. = Active scene: {s}. Click again to end it and put everything back the way it was.
+Activer ou terminer ({k}) = Start or end ({k})
+Sortie introuvable : {s} = Output not found: {s}
+SCÈNES = SCENES
+Sortie audio = Audio output
+Alimentation = Power plan
+Mise en veille = Sleep
+(0 : désactivée) = (0 to turn off)
+Notifications coupées = Notifications off
+HUD affiché = HUD shown
+Vigie : libérer la mémoire = Vigie: free up memory
+Ne rien changer = Leave as is
+Normal = Normal
+Éclairer (teinte gardée) = Brighten (keep the tint)
+Sortie suivante = Next output
+Veille dans {n} min = Sleep in {n} min
+
+# --- fiches par jeu ---
+HUD = HUD
+FICHES PAR JEU = PER-GAME PROFILES
+Ce qui change quand le jeu passe au premier plan, et revient ensuite. Volumes : « discord 80, valorant 60 ». = What changes while the game is in front, and goes back afterwards. Volumes: “discord 80, valorant 60”.
+Nouveau jeu = New game
+Exe = Exe
+Supprimer la fiche = Delete this profile
+seulement en plein écran = only in full screen
+Volumes = Volumes
+Résolution = Resolution
+Automatique = Automatic
+Toujours = Always
+Jamais = Never
++ Ajouter le jeu d'avant{d} = + Add the last game{d}
+La dernière app passée au premier plan = The last app that was in front
+
+# --- ligne de commande ---
+Scène inconnue : {s} = Unknown scene: {s}
+Commande d'écran invalide = Invalid screen command
+Commande inconnue : {c} = Unknown command: {c}
+
+# --- Écran ---
+Jour = Day
+Soir = Evening
+Nuit = Night
+Grotte = Cave
+Neutre = Neutral
+Chaud = Warm
+Rouge = Red
+Rouge pur = Pure red
+Rétroéclairage {p} % = Backlight {p}%
+Luminosité {p} % (rétroéclairage au minimum) = Brightness {p}% (backlight at minimum)
+Impossible de régler l'écran = Couldn't adjust the screen
+{nom} (transition {t} %) = {nom} (fading, {t}%)
+{niveau} à {h} = {niveau} at {h}
+manuel = manual
+Niveau inconnu = Unknown level
+Écran remis à la normale = Screen back to normal
+Pause d'une minute = One-minute pause
+Transition retardée de {n} min = Next change pushed back {n} min
+Écran éteint : bouge la souris pour le rallumer = Screen off: move the mouse to wake it
+Réglage de l'écran impossible = Can't adjust the screen
+HDR actif : teinte par la loupe Windows (sans effet en plein écran exclusif) = HDR is on: tinting through the Windows Magnifier (no effect in exclusive full screen)
+Clé gamma posée : rouvre ta session Windows pour un réglage plus fin et actif en jeu = Gamma key is set: sign out of Windows and back in for finer control that also works in games
+Clé GdiIcmGammaRange absente : repli sur la loupe Windows (sans effet en plein écran exclusif) = GdiIcmGammaRange key missing: falling back to the Windows Magnifier (no effect in exclusive full screen)
+Écran : {n} = Screen: {n}
+Écran : encore 15 min = Screen: 15 more minutes
+Écran : pause 1 min = Screen: pause for 1 min
+Écran : noir pur (écran éteint) = Screen: pitch black (screen off)
+Zéro bleu = No blue
+Encore 15 min = 15 more minutes
+Retarde la prochaine bascule automatique = Delays the next automatic change
+Pause 1 min = Pause 1 min
+Couleurs normales une minute, pour juger une image = Normal colours for a minute, to check a picture
+Noir pur = Pitch black
+Éteint l'écran ; la souris le rallume = Turns the screen off; the mouse wakes it
+AUTOMATIQUE = AUTOMATIC
+Actif = On
+Heure perso = Custom times
+Coucher du soleil = Sunset
+Matin = Morning
+Lat. = Lat.
+Long. = Long.
+Décalage = Offset
+Transition = Fade
+Encore plus sombre après minuit = Even dimmer after midnight
+NIVEAUX = LEVELS
+Réglages par jeu : onglet Jeu. = Per-game settings: Gaming tab.
+
+# --- Son ---
+Sessions audio : {e} = Audio sessions: {e}
+Sortie : {s} = Output: {s}
+aucune sortie = no output
+muet = muted
+Volume : {e} = Volume: {e}
+Volume {v} = Volume {v}
+Une seule sortie audio = Only one audio output
+Profil {nom} = {nom} profile
+Profil : {nom} = Profile: {nom}
+SORTIE = OUTPUT
+Aucune sortie audio active = No active audio output
+Général = Master
+APPLICATIONS = APPS
+Aucune app ne joue de son = No app is playing sound
+Sons système = System sounds
+BASCULE AUTOMATIQUE = AUTO SWITCH
+Quand la sortie prioritaire (ex. casque) est branchée, le son passe dessus ; débranchée, il revient sur la sortie de repli. = When the preferred output (e.g. headset) is plugged in, sound moves to it; unplug it and sound goes back to the fallback output.
+Prioritaire = Preferred
+Repli = Fallback
+Aucune = None
+Rétablir le son = Unmute
+Couper le son = Mute

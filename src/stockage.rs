@@ -33,6 +33,13 @@ pub fn importer() -> Vec<&'static str> {
         return vec![];
     }
     let mut faits = vec![];
+    // rétroéclairage d'origine noté par Pénombre pendant qu'il assombrissait : sans lui, le
+    // Centre prendrait le rétroéclairage baissé pour celui de l'utilisateur
+    let garde = socle::paths::config_dir("Penombre").join("garde.json");
+    if garde.is_file() && !dossier().join("garde.json").exists() {
+        let _ = std::fs::create_dir_all(dossier());
+        let _ = std::fs::copy(&garde, dossier().join("garde.json"));
+    }
     for (ancien, module) in [("Penombre", "ecran"), ("Mixeur", "son"), ("HUD", "hud")] {
         let de = socle::paths::config_dir(ancien).join("settings.json");
         let vers = chemin(module);

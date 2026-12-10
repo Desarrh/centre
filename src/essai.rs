@@ -12,3 +12,20 @@ pub fn dossier(_module: &str) -> std::path::PathBuf {
     })
     .clone()
 }
+
+/// Tables anglaises : bien formées, et chaque texte `tr!` du code a sa traduction.
+#[test]
+fn traductions() {
+    let mut tout = String::new();
+    for (_, t) in crate::LANGUES {
+        // seule la table principale porte « @nom »
+        if let Err(e) = socle::i18n::check(&format!("@nom = English
+{}", t.replace("@nom = English", ""))) {
+            panic!("{e:#?}");
+        }
+        tout.push_str(t);
+        tout.push('\n');
+    }
+    let manque = socle::i18n::missing(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &tout);
+    assert!(manque.is_empty(), "sans traduction : {manque:#?}");
+}

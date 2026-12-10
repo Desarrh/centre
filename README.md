@@ -1,5 +1,7 @@
 # Centre
 
+**[⬇ Télécharger Centre.exe / Download Centre.exe](https://github.com/Desarrh/centre/releases/latest/download/Centre.exe)** (Windows 10/11, x64, portable)
+
 All the PC's hardware settings in one Windows app: one exe in the background, one tray icon, one large panel with tabs. Written in Rust (egui, CPU rendering), French and English (hand-written), portable, no admin rights, ~0 % CPU at rest.
 
 Centre replaces three earlier apps and keeps their commands working:

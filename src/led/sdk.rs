@@ -13,6 +13,7 @@ pub const DONNEES: u32 = 1;
 pub const VERSION: u32 = 40;
 pub const NOM_CLIENT: u32 = 50;
 pub const LISTE_CHANGEE: u32 = 100;
+pub const TAILLE_ZONE: u32 = 1000;
 pub const MAJ_LEDS: u32 = 1050;
 pub const MAJ_MODE: u32 = 1101;
 
@@ -49,6 +50,9 @@ pub struct Mode {
 pub struct Zone {
     pub nom: String,
     pub leds: u32,
+    /// zone redimensionnable si `min < max` (en-têtes ARGB : rien ne dit ce qui y est branché)
+    pub min: u32,
+    pub max: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -136,12 +140,13 @@ pub fn lire_appareil(d: &[u8]) -> Result<Appareil, String> {
     let mut zones = vec![];
     for _ in 0..l.u16()? {
         let nom = l.texte()?;
-        l.octets(8)?; // type, minimum
-        l.u32()?; // maximum
+        l.u32()?; // type
+        let min = l.u32()?;
+        let max = l.u32()?;
         let leds = l.u32()?;
         let n = l.u16()? as usize; // carte matricielle
         l.octets(n)?;
-        zones.push(Zone { nom, leds });
+        zones.push(Zone { nom, leds, min, max });
     }
     for _ in 0..l.u16()? {
         l.texte()?;
@@ -183,6 +188,11 @@ pub fn mode_data(i: usize, m: &Mode) -> Vec<u8> {
     let n = v.len() as u32;
     v[..4].copy_from_slice(&n.to_le_bytes());
     v
+}
+
+/// `ResizeZone` : indice de la zone, nouvelle taille.
+pub fn taille_data(zone: usize, n: u32) -> Vec<u8> {
+    [(zone as i32).to_le_bytes(), (n as i32).to_le_bytes()].concat()
 }
 
 pub fn leds_data(c: &[u32]) -> Vec<u8> {
@@ -318,7 +328,7 @@ pub mod faux {
         v.extend_from_slice(&(a.zones.len() as u16).to_le_bytes());
         for z in &a.zones {
             texte(&mut v, &z.nom);
-            for x in [1, 0, z.leds, z.leds] {
+            for x in [1, z.min, z.max, z.leds] {
                 v.extend_from_slice(&(x as u32).to_le_bytes());
             }
             // une carte matricielle 1 × 2 pour exercer la lecture
@@ -343,11 +353,11 @@ pub mod faux {
     }
 
     pub fn ram() -> Appareil {
-        Appareil { genre: 1, nom: "Corsair Vengeance Pro RGB".into(), vendeur: "Corsair".into(), location: "I2C: PIIX4, address 0x58".into(), actif: 1, modes: vec![mode("Direct", PAR_LED), mode("Static", COULEUR_MODE | LUMINOSITE), mode("Rainbow Wave", 1), mode("Off", 0)], zones: vec![Zone { nom: "DRAM".into(), leds: 10 }], couleurs: vec![0; 10] }
+        Appareil { genre: 1, nom: "Corsair Vengeance Pro RGB".into(), vendeur: "Corsair".into(), location: "I2C: PIIX4, address 0x58".into(), actif: 1, modes: vec![mode("Direct", PAR_LED), mode("Static", COULEUR_MODE | LUMINOSITE), mode("Rainbow Wave", 1), mode("Off", 0)], zones: vec![Zone { nom: "DRAM".into(), leds: 10, min: 10, max: 10 }], couleurs: vec![0; 10] }
     }
 
     pub fn clavier() -> Appareil {
-        Appareil { genre: 5, nom: "Clavier".into(), vendeur: "X".into(), location: r"HID: \\?\HID#VID_320F&PID_5088".into(), actif: 0, modes: vec![mode("Direct", PAR_LED), mode("Breathing", COULEUR_MODE)], zones: vec![Zone { nom: "Touches".into(), leds: 3 }], couleurs: vec![0; 3] }
+        Appareil { genre: 5, nom: "Clavier".into(), vendeur: "X".into(), location: r"HID: \\?\HID#VID_320F&PID_5088".into(), actif: 0, modes: vec![mode("Direct", PAR_LED), mode("Breathing", COULEUR_MODE)], zones: vec![Zone { nom: "Touches".into(), leds: 3, min: 3, max: 3 }, Zone { nom: "D_LED1".into(), leds: 0, min: 0, max: 100 }], couleurs: vec![0; 3] }
     }
 
     /// Serveur sur un port libre. Renvoie (port, paquets reçus, appareils servis).
@@ -368,6 +378,16 @@ pub mod faux {
                     let rep = match id {
                         VERSION => Some(6u32.to_le_bytes().to_vec()),
                         COMPTE => Some((a.lock().unwrap().len() as u32).to_le_bytes().to_vec()),
+                        TAILLE_ZONE => {
+                            // le vrai serveur refait la liste des LED de l'appareil
+                            let (z, n) = (u32::from_le_bytes(d[..4].try_into().unwrap()) as usize, u32::from_le_bytes(d[4..8].try_into().unwrap()));
+                            let mut v = a.lock().unwrap();
+                            let ap = &mut v[dev as usize];
+                            ap.zones[z].leds = n;
+                            let total = ap.zones.iter().map(|z| z.leds).sum::<u32>() as usize;
+                            ap.couleurs.resize(total, 0);
+                            None
+                        }
                         DONNEES => {
                             assert_eq!(d, PROTO.to_le_bytes(), "protocole demandé");
                             a.lock().unwrap().get(dev as usize).map(encoder)

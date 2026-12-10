@@ -18,6 +18,8 @@ pub struct Voulu {
     pub appareils: Vec<(String, Demande)>,
     /// pour un appareil dont l'état d'origine est inconnu
     pub secours: [u8; 3],
+    /// nombre de LED voulu par zone redimensionnable : (appareil, zone, taille)
+    pub tailles: Vec<(String, String, u32)>,
 }
 
 impl Voulu {
@@ -32,7 +34,7 @@ pub struct Vue {
     pub cle: String,
     pub nom: String,
     pub genre: i32,
-    pub zones: Vec<(String, u32)>,
+    pub zones: Vec<sdk::Zone>,
     pub modes: Vec<String>,
     pub actif: String,
 }
@@ -303,6 +305,19 @@ impl Fil {
         let mut erreur = None;
         for i in 0..c.appareils.len() {
             let cle = c.appareils[i].cle();
+            // tailles des zones d'abord (en-têtes ARGB) : l'appareil est relu ensuite
+            let tailles: Vec<(usize, u32)> = c.appareils[i].zones.iter().enumerate().filter_map(|(z, zone)| self.voulu.tailles.iter().find(|(a, n, _)| *a == cle && *n == zone.nom).map(|t| (z, t.2.clamp(zone.min, zone.max))).filter(|&(_, n)| n != zone.leds && zone.min < zone.max)).collect();
+            if !tailles.is_empty() {
+                let r = tailles.iter().try_for_each(|&(z, n)| sdk::ecrire(&mut c.s, i as u32, sdk::TAILLE_ZONE, &sdk::taille_data(z, n)).map_err(|e| e.to_string())).and_then(|_| c.appareil(i));
+                match r {
+                    Ok(a) => c.appareils[i] = a,
+                    Err(e) => {
+                        erreur = Some(e);
+                        break;
+                    }
+                }
+                self.envoye.remove(&cle);
+            }
             let d = match self.voulu.pour(&cle) {
                 Some(d) => d.clone(),
                 None if self.origine.contains_key(&cle) => Demande::Origine(self.voulu.secours),
@@ -350,7 +365,7 @@ impl Fil {
     fn publier(&self) {
         let mut e = Etat { connecte: self.cnx.is_some(), message: self.message.clone(), appareils: vec![] };
         if let Some(c) = &self.cnx {
-            e.appareils = c.appareils.iter().map(|a| Vue { cle: a.cle(), nom: a.nom.clone(), genre: a.genre, zones: a.zones.iter().map(|z| (z.nom.clone(), z.leds)).collect(), modes: a.modes.iter().map(|m| m.nom.clone()).collect(), actif: a.modes.get(a.actif.max(0) as usize).map(|m| m.nom.clone()).unwrap_or_default() }).collect();
+            e.appareils = c.appareils.iter().map(|a| Vue { cle: a.cle(), nom: a.nom.clone(), genre: a.genre, zones: a.zones.clone(), modes: a.modes.iter().map(|m| m.nom.clone()).collect(), actif: a.modes.get(a.actif.max(0) as usize).map(|m| m.nom.clone()).unwrap_or_default() }).collect();
         }
         e.appareils.extend(self.lampes.vues(&self.couverts()));
         if let Ok(mut m) = self.etat.lock() {
@@ -465,7 +480,7 @@ mod tests {
         let e = attendre(&l, |e| e.connecte && e.appareils.len() == 2);
         assert_eq!(e.appareils[0].modes, ["Direct", "Static", "Rainbow Wave", "Off"]);
         assert_eq!(e.appareils[0].actif, "Static");
-        assert_eq!(e.appareils[1].zones, [("Touches".to_string(), 3)]);
+        assert_eq!((e.appareils[1].zones[0].nom.as_str(), e.appareils[1].zones[0].leds, e.appareils[1].zones[1].max), ("Touches", 3, 100));
         assert_eq!(ids(&recus)[..4], [(0, sdk::VERSION), (0, sdk::NOM_CLIENT), (0, sdk::COMPTE), (0, sdk::DONNEES)]);
         // rien de voulu : aucune écriture
         let avant = recus.lock().unwrap().len();
@@ -474,14 +489,14 @@ mod tests {
         assert_eq!(recus.lock().unwrap().len(), avant);
         // tout éteint, clavier en rouge
         recus.lock().unwrap().clear();
-        l.envoyer(Voulu { tout: Some(Demande::Eteint), appareils: vec![(clavier().cle(), Demande::Couleur([255, 0, 0]))], secours: [0; 3] });
+        l.envoyer(Voulu { tout: Some(Demande::Eteint), appareils: vec![(clavier().cle(), Demande::Couleur([255, 0, 0]))], secours: [0; 3], ..Default::default() });
         attendre(&l, |e| e.appareils[0].actif == "Off");
         // chaque appareil est relu juste avant son premier changement (état d'origine frais)
         assert_eq!(ids(&recus), [(0, sdk::DONNEES), (0, sdk::MAJ_MODE), (1, sdk::DONNEES), (1, sdk::MAJ_MODE), (1, sdk::MAJ_LEDS)]);
         assert_eq!(recus.lock().unwrap()[4].2, sdk::leds_data(&[0xFF; 3]));
         // la même demande n'est pas réécrite
         recus.lock().unwrap().clear();
-        l.envoyer(Voulu { tout: Some(Demande::Eteint), appareils: vec![(clavier().cle(), Demande::Couleur([255, 0, 0]))], secours: [1; 3] });
+        l.envoyer(Voulu { tout: Some(Demande::Eteint), appareils: vec![(clavier().cle(), Demande::Couleur([255, 0, 0]))], secours: [1; 3], ..Default::default() });
         std::thread::sleep(Duration::from_millis(100));
         assert!(recus.lock().unwrap().is_empty());
         // fin de l'effet : chaque appareil revient à son état d'avant
@@ -491,7 +506,15 @@ mod tests {
         assert_eq!(ids(&recus), [(0, sdk::MAJ_MODE), (1, sdk::MAJ_MODE), (1, sdk::MAJ_LEDS)]);
         assert_eq!(recus.lock().unwrap()[2].2, sdk::leds_data(&clavier().couleurs));
         // nouvelle liste annoncée par le serveur : relue, l'état voulu y est appliqué
-        l.envoyer(Voulu { tout: Some(Demande::Couleur([0, 0, 255])), appareils: vec![], secours: [0; 3] });
+        // zone D_LED1 du clavier réglée à 30 : redimensionnée, relue, puis coloriée en entier
+        recus.lock().unwrap().clear();
+        l.envoyer(Voulu { tout: Some(Demande::Couleur([0, 0, 255])), appareils: vec![], secours: [0; 3], tailles: vec![(clavier().cle(), "D_LED1".into(), 30)] });
+        attendre(&l, |e| e.appareils[1].zones[1].leds == 30);
+        let r = recus.lock().unwrap().clone();
+        let i = r.iter().position(|x| x.0 == 1 && x.1 == sdk::TAILLE_ZONE).unwrap();
+        assert_eq!(r[i].2, sdk::taille_data(1, 30));
+        assert_eq!(r[i + 1].1, sdk::DONNEES);
+        assert_eq!(r.iter().rev().find(|x| x.0 == 1 && x.1 == sdk::MAJ_LEDS).unwrap().2, sdk::leds_data(&[0xFF0000; 33]));
         servis.lock().unwrap().push(ram());
         let mut s = courant.lock().unwrap().as_ref().unwrap().try_clone().unwrap();
         std::io::Write::write_all(&mut s, &sdk::paquet(0, sdk::LISTE_CHANGEE, &[])).unwrap();
@@ -514,7 +537,7 @@ mod tests {
         let c = f.ouvrir().expect("serveur OpenRGB");
         for a in &c.appareils {
             let modes: Vec<&str> = a.modes.iter().map(|m| m.nom.as_str()).collect();
-            let zones: Vec<String> = a.zones.iter().map(|z| format!("{} ({})", z.nom, z.leds)).collect();
+            let zones: Vec<String> = a.zones.iter().map(|z| format!("{} ({}, {}..{})", z.nom, z.leds, z.min, z.max)).collect();
             println!("[{}] {} | {} | {} | mode {} | zones {} | modes {}", a.genre, a.nom, a.vendeur, a.location, modes.get(a.actif.max(0) as usize).unwrap_or(&"?"), zones.join(", "), modes.join(", "));
             let m = a.modes.get(a.actif.max(0) as usize);
             println!("    couleurs des LED {:06X?} | mode : couleurs {:06X?}, mode_couleur {:?}", &a.couleurs[..a.couleurs.len().min(4)], m.map(|m| &m.couleurs), m.map(|m| m.mode_couleur));
@@ -524,6 +547,26 @@ mod tests {
         for v in Lampes::ouvrir().vues(&[]) {
             println!("[Windows] {}", v.nom);
         }
+    }
+
+    /// Essai réel autorisé (10/12/2026) : D_LED1 et D_LED2 de la carte mère à 30 LED, couleur
+    /// douce sur la carte mère seule pendant 10 s. Le Centre relancé remet ensuite son état.
+    /// `cargo test essai_dled -- --ignored --nocapture`
+    #[test]
+    #[ignore = "écrit sur la carte mère (essai autorisé une fois)"]
+    fn essai_dled() {
+        let (tx, _rx) = mpsc::channel();
+        let mut f = Fil::new(Options { port: 6742, tache: None, lampes: false, signal: rien }, tx, Default::default());
+        let cle = f.ouvrir().ok().expect("serveur").appareils.iter().find(|a| a.zones.iter().any(|z| z.nom == "D_LED1")).expect("carte mère").cle();
+        let mut l = Lien::demarrer(Options { port: 6742, tache: None, lampes: false, signal: rien });
+        attendre(&l, |e| e.connecte);
+        let tailles = ["D_LED1", "D_LED2"].map(|z| (cle.clone(), z.to_string(), 30)).to_vec();
+        l.envoyer(Voulu { appareils: vec![(cle.clone(), Demande::Couleur([60, 40, 20]))], tailles, ..Default::default() });
+        let e = attendre(&l, |e| e.appareils.iter().any(|a| a.cle == cle && a.zones.iter().filter(|z| z.nom.starts_with("D_LED")).all(|z| z.leds == 30)));
+        let a = e.appareils.iter().find(|a| a.cle == cle).unwrap();
+        println!("{} : mode {} ; zones {:?}", a.nom, a.actif, a.zones.iter().map(|z| (z.nom.as_str(), z.leds)).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_secs(10));
+        l.arreter();
     }
 
     #[test]

@@ -87,12 +87,14 @@ pub struct Reglages {
     pub tache: String,
     /// éclairage dynamique de Windows (LampArray)
     pub windows: bool,
+    /// nombre de LED des zones redimensionnables (en-têtes ARGB) : (appareil, zone, taille)
+    pub tailles: Vec<(String, String, u32)>,
 }
 
 impl Default for Reglages {
     fn default() -> Self {
         let e = |n: &str, a| (n.to_string(), a);
-        Reglages { normal: None, couleur: [0, 120, 255], appareils: vec![], ecran: vec![e("Jour", AvecEcran::Normal), e("Soir", AvecEcran::Tamise), e("Nuit", AvecEcran::Eteint), e("Grotte", AvecEcran::Eteint)], tamise: [60, 0, 0], port: 6742, tache: "Centre OpenRGB".into(), windows: true }
+        Reglages { normal: None, couleur: [0, 120, 255], appareils: vec![], ecran: vec![e("Jour", AvecEcran::Normal), e("Soir", AvecEcran::Tamise), e("Nuit", AvecEcran::Eteint), e("Grotte", AvecEcran::Eteint)], tamise: [60, 0, 0], port: 6742, tache: "Centre OpenRGB".into(), windows: true, tailles: vec![] }
     }
 }
 
@@ -151,7 +153,7 @@ impl Module {
         let (e, _) = self.effectif();
         // réglages par appareil : seulement dans l'état normal
         let appareils = if e == self.r.normal { self.r.appareils.iter().map(|(k, e)| (k.clone(), e.demande(self.r.couleur))).collect() } else { vec![] };
-        Voulu { tout: e.map(|e| e.demande(self.r.couleur)), appareils, secours: self.r.couleur }
+        Voulu { tout: e.map(|e| e.demande(self.r.couleur)), appareils, secours: self.r.couleur, tailles: self.r.tailles.clone() }
     }
 
     pub fn allumees(&self) -> bool {
@@ -369,8 +371,26 @@ impl Module {
             let titre = format!("{} — {}", a.nom, genre(a.genre));
             egui::CollapsingHeader::new(egui::RichText::new(titre).size(13.5)).id_salt(("led", &a.cle)).show(ui, |ui| {
                 if !a.zones.is_empty() {
-                    let z: Vec<String> = a.zones.iter().map(|(n, l)| tr!("{z} ({n} LED)", z = n, n = *l)).collect();
+                    let z: Vec<String> = a.zones.iter().map(|z| tr!("{z} ({n} LED)", z = z.nom, n = z.leds)).collect();
                     ui.label(muet(tr!("Zones : {z}", z = z.join(", "))));
+                }
+                // en-têtes ARGB : OpenRGB ne sait pas ce qui est branché, il faut lui dire combien de LED
+                for z in a.zones.iter().filter(|z| z.min < z.max) {
+                    let i = self.r.tailles.iter().position(|(k, n, _)| *k == a.cle && *n == z.nom);
+                    let mut n = i.map_or(z.leds, |i| self.r.tailles[i].2);
+                    ui.horizontal(|ui| {
+                        ui.label(tr!("{z} : nombre de LED", z = z.nom));
+                        if ui.add(egui::DragValue::new(&mut n).range(z.min..=z.max)).changed() {
+                            match i {
+                                Some(i) => self.r.tailles[i].2 = n,
+                                None => self.r.tailles.push((a.cle.clone(), z.nom.clone(), n)),
+                            }
+                            sale = true;
+                        }
+                        if n == 0 {
+                            ui.label(muet(tr!("Rien n'est branché ? Essayez 8, 16, 32…").into()));
+                        }
+                    });
                 }
                 if !a.actif.is_empty() {
                     ui.label(muet(tr!("Mode actuel : {m}", m = a.actif)));
@@ -491,7 +511,7 @@ mod tests {
         assert_eq!(l.voulu().appareils, vec![("ram".to_string(), Demande::Mode("Rainbow".into(), [0, 120, 255]))]);
         // Soir : rouge tamisé partout (réglages par appareil mis de côté)
         l.tick(Some("Soir"));
-        assert_eq!(l.voulu(), Voulu { tout: Some(Demande::Couleur([60, 0, 0])), appareils: vec![], secours: [0, 120, 255] });
+        assert_eq!(l.voulu(), Voulu { tout: Some(Demande::Couleur([60, 0, 0])), appareils: vec![], secours: [0, 120, 255], tailles: vec![] });
         // Nuit et Grotte : éteint ; le raccourci rallume jusqu'au niveau suivant
         l.tick(Some("Nuit"));
         assert!(!l.allumees());

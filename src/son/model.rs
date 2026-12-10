@@ -128,28 +128,6 @@ pub fn parse_regles(s: &str) -> Result<Vec<Regle>, String> {
         .collect()
 }
 
-/// Raccourci global : `Ctrl+Alt+S` → (modificateurs MOD_*, code de touche virtuelle).
-pub fn parse_raccourci(s: &str) -> Option<(u32, u32)> {
-    const ALT: u32 = 1;
-    const CTRL: u32 = 2;
-    const SHIFT: u32 = 4;
-    const WIN: u32 = 8;
-    let mut m = 0;
-    let mut vk = None;
-    for p in s.split('+').map(|p| p.trim().to_uppercase()) {
-        match p.as_str() {
-            "CTRL" | "CTL" | "CONTROL" => m |= CTRL,
-            "ALT" => m |= ALT,
-            "SHIFT" | "MAJ" => m |= SHIFT,
-            "WIN" => m |= WIN,
-            k if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphanumeric()) => vk = Some(k.as_bytes()[0] as u32),
-            k if k.starts_with('F') && k[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) => vk = Some(0x6F + k[1..].parse::<u32>().ok()?),
-            _ => return None,
-        }
-    }
-    (m != 0).then_some(())?;
-    vk.map(|v| (m, v))
-}
 
 // ---------------------------------------------------------------------------------------------
 
@@ -313,10 +291,6 @@ mod tests {
         assert_eq!(regles_texte(&r), "discord 80, valorant 60");
         assert!(parse_regles("discord 180").is_err());
         assert!(parse_regles("discord").is_err());
-        assert_eq!(parse_raccourci("Ctrl+Alt+S"), Some((3, b'S' as u32)));
-        assert_eq!(parse_raccourci("win+shift+f9"), Some((12, 0x78)));
-        assert_eq!(parse_raccourci("S"), None);
-        assert_eq!(parse_raccourci("Ctrl+Truc"), None);
     }
 
     #[test]

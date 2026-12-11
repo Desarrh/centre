@@ -165,6 +165,11 @@ pub struct App {
 }
 
 impl App {
+    /// Palette Ctrl+K ouverte sur une recherche (captures de test).
+    pub fn ouvrir_palette(&mut self, q: &str) {
+        self.palette.open_with(q);
+    }
+
     pub fn new(ctx: &egui::Context, test: bool) -> Self {
         let mut r: Reglages = crate::stockage::charger("centre");
         raccourcis::completer(&mut r.raccourcis);

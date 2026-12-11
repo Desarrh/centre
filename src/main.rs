@@ -302,6 +302,10 @@ impl ApplicationHandler<UserEvent> for Runner {
                 a.r.onglet = o;
             }
         }
+        // capture de test : palette Ctrl+K ouverte (`CENTRE_PALETTE=<recherche>`)
+        if let (true, Ok(q)) = (test, std::env::var("CENTRE_PALETTE")) {
+            a.ouvrir_palette(&q);
+        }
         if !test {
             tray::autostart(a.r.demarrage_windows);
             if let Some((pid, exe, h)) = tray::premier_plan_actuel() {

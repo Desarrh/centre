@@ -15,10 +15,11 @@ pub enum Act {
     Micro,
     ModeJeu,
     Led,
+    ModeIa,
 }
 
 impl Act {
-    pub const TOUS: [Act; 10] = [Act::Panneau, Act::EcranSuivant, Act::EcranPlus, Act::EcranMoins, Act::Urgence, Act::SortieSuivante, Act::Hud, Act::Micro, Act::ModeJeu, Act::Led];
+    pub const TOUS: [Act; 11] = [Act::Panneau, Act::EcranSuivant, Act::EcranPlus, Act::EcranMoins, Act::Urgence, Act::SortieSuivante, Act::Hud, Act::Micro, Act::ModeJeu, Act::Led, Act::ModeIa];
 
     pub fn defaut(self) -> &'static str {
         match self {
@@ -32,6 +33,7 @@ impl Act {
             Act::Micro => "Ctrl+Alt+M",
             Act::ModeJeu => "Ctrl+Alt+G",
             Act::Led => "Ctrl+Alt+L",
+            Act::ModeIa => "Ctrl+Alt+I",
         }
     }
 
@@ -47,6 +49,7 @@ impl Act {
             Act::Micro => tr!("Couper ou rétablir le micro"),
             Act::ModeJeu => tr!("Mode jeu"),
             Act::Led => tr!("LED : allumer ou éteindre"),
+            Act::ModeIa => tr!("Mode IA"),
         }
     }
 

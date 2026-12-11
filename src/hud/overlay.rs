@@ -115,6 +115,15 @@ pub fn commander(code: usize) {
     }
 }
 
+static MESSAGE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Message en tête du HUD (rappel du soir pendant un jeu) ; `None` l'enlève.
+pub fn message(m: Option<String>) {
+    if let Ok(mut x) = MESSAGE.lock() {
+        *x = m;
+    }
+}
+
 pub fn forcer(v: Option<bool>) {
     commander(match v { Some(true) => AFFICHER, Some(false) => MASQUER, None => AUTO });
 }
@@ -252,6 +261,10 @@ fn remplacer_police(ancienne: HFONT, taille: i32) -> HFONT {
 fn mesurer(a: &mut App) {
     let e = a.r.elements.clone();
     let mut l: Vec<(String, String, u32)> = Vec::new();
+    // rappel du soir pendant un jeu : en tête, en rouge
+    if let Some(m) = MESSAGE.lock().ok().and_then(|m| m.clone()) {
+        l.push((String::new(), m, ROUGE));
+    }
     let pid = a.cible.as_ref().map(|c| c.pid).unwrap_or(0);
     let im = (e.images || e.temps_image).then(|| etw::images(pid)).flatten();
     FPS.store(im.map_or(0, |i| i.fps as u32), Ordering::Relaxed);

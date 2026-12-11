@@ -109,6 +109,8 @@ pub struct Module {
     pub force: Option<bool>,
     pub scene: Option<Effet>,
     pub jeu: Option<Effet>,
+    /// l'utilisateur est absent : LED tamisées (jamais rallumées si l'écran les veut éteintes)
+    pub absent: bool,
     niveau: Option<String>,
     envoye: Option<Voulu>,
     lien: Option<fil::Lien>,
@@ -124,7 +126,7 @@ impl Module {
         // règle n° 0 : en essai, jamais le vrai serveur (seulement un faux, par `CENTRE_OPENRGB`)
         let port = if test { std::env::var("CENTRE_OPENRGB").ok().and_then(|p| p.parse().ok()) } else { Some(r.port) };
         let lien = port.map(|port| fil::Lien::demarrer(fil::Options { port, tache: (!test).then(|| r.tache.clone()), lampes: r.windows && !test, pompe: r.pompe && !test, signal: reveil }));
-        Module { r, sale: false, force: None, scene: None, jeu: None, niveau: None, envoye: None, lien }
+        Module { r, sale: false, force: None, scene: None, jeu: None, absent: false, niveau: None, envoye: None, lien }
     }
 
     fn avec_ecran(&self) -> AvecEcran {
@@ -145,6 +147,9 @@ impl Module {
             return (Some(e.clone()), tr!("scène").into());
         }
         let n = self.niveau.as_deref().map(crate::ecran::panneau::nom_niveau).unwrap_or_default();
+        if self.absent && self.avec_ecran() != AvecEcran::Eteint {
+            return (Some(Effet::Couleur(self.r.tamise)), tr!("absent").into());
+        }
         match self.avec_ecran() {
             AvecEcran::Normal => (self.r.normal.clone(), tr!("normal").into()),
             AvecEcran::Tamise => (Some(Effet::Couleur(self.r.tamise)), tr!("écran : {n}", n = n)),
@@ -494,7 +499,7 @@ mod tests {
     use super::*;
 
     fn m() -> Module {
-        Module { r: Reglages::default(), sale: false, force: None, scene: None, jeu: None, niveau: None, envoye: None, lien: None }
+        Module { r: Reglages::default(), sale: false, force: None, scene: None, jeu: None, absent: false, niveau: None, envoye: None, lien: None }
     }
 
     #[test]
@@ -534,6 +539,17 @@ mod tests {
         assert_eq!(l.voulu().tout, Some(Demande::Mode("Wave".into(), [0, 120, 255])));
         l.urgence();
         assert_eq!((l.voulu().tout, l.scene.clone()), (Some(Demande::Couleur([0, 0, 255])), None));
+        // absent : tamisées, mais jamais rallumées si l'écran les veut éteintes
+        let jeu = l.jeu.take();
+        l.tick(Some("Grotte"));
+        l.force = None;
+        l.absent = true;
+        assert!(!l.allumees());
+        l.tick(Some("Jour"));
+        assert_eq!(l.voulu().tout, Some(Demande::Couleur([60, 0, 0])));
+        l.absent = false;
+        l.jeu = jeu;
+        l.urgence();
         // retour au Jour : comme avant
         l.tick(Some("Jour"));
         l.jeu = None;

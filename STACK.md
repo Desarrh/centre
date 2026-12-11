@@ -1,6 +1,6 @@
 # Centre — stack technique
 
-Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.3.0. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
+Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.4.0. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
 
 ## 1. But et direction
 
@@ -49,6 +49,8 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 | `src/affichage.rs` | Modes d'affichage (`EnumDisplaySettingsW`, `ChangeDisplaySettingsExW` sans écriture au registre), favoris |
 | `src/energie.rs`, `src/energie/win.rs` | Plans d'alimentation, minuterie de mise en veille (durée, heure, fin de la vidéo par SMTC) avec alerte annulable, anti-veille |
 | `src/hud/` | HUD : `overlay.rs` (fenêtre GDI sur son thread), `etw.rs`, `images.rs`, `capteurs.rs`, `ping.rs`, `jeux.rs`, `reglages.rs` ; `mod.rs` = onglet et commandes |
+| `src/presence.rs`, `src/presence/win.rs` | Présence (v0.4.0) : « Je reviens » (absent : verrouillage ou inactivité), calcul d'IA sans l'utilisateur (charge GPU par processus, PDH « GPU Engine »), rituel du soir (rappels) ; décisions testées sur un faux système, Windows réel à part (SMTC, priorités, WM_CLOSE) |
+| `src/rappel.rs` | Incrustation GDI du rappel du soir (sans focus, boutons « Encore 10 min » et « Rituel du soir ») |
 | `src/led/` | LED : `waterforce.rs` (pompe AORUS WATERFORCE X, HID), `mod.rs` (réglages, **état voulu** = normal, niveau de l'écran, scène, jeu, raccourci ; onglet, CLI, Ctrl+K), `sdk.rs` (protocole OpenRGB : lecture des appareils, paquets de mode et de couleurs, faux serveur des tests), `fil.rs` (thread : connexion, reconnexion lente, tâche planifiée, état d'origine de chaque appareil), `lampes.rs` (éclairage dynamique de Windows) |
 
 Écran, son, micros, affichage et énergie sont derrière un trait avec une implémentation réelle (`Win`) et une factice (`Faux`) ; en mode test, ce sont les factices, et le HUD ne démarre pas (pas d'overlay ni d'ETW). Les LED n'ont pas de factice : en mode test, pas de connexion du tout, sauf à un faux serveur désigné par `CENTRE_OPENRGB=<port>` (les tests unitaires lancent le leur, `sdk::faux`).
@@ -65,7 +67,7 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 
 ## 5. Conventions
 
-- Réglages : `%APPDATA%\Centre\{centre,ecran,son,micro,hud,affichage,energie,scenes,jeux,led}.json`, plus `etat.json` (écran, pour `Penombre.exe --etat`), `centre-etat.json` et `garde.json` (rétroéclairage d'origine pendant l'assombrissement).
+- Réglages : `%APPDATA%\Centre\{centre,ecran,son,micro,hud,affichage,energie,scenes,jeux,led,presence}.json`, plus `etat.json` (écran, pour `Penombre.exe --etat`), `centre-etat.json` et `garde.json` (rétroéclairage d'origine pendant l'assombrissement).
 - Reprise au premier lancement : `%APPDATA%\Penombre\settings.json` → `ecran.json`, `Mixeur` → `son.json`, `HUD` → `hud.json`, et `garde.json` de Pénombre.
 - `a-retablir.json` : plan d'alimentation d'avant, notifications d'avant, résolution changée. Écrit dès que le Centre change l'un d'eux, effacé quand tout est revenu ; au lancement suivant un plantage ou un arrêt brutal, le Centre remet tout et le dit.
 - Instance unique `Centre`, `crash.log`, mise à jour `Desarrh/centre` (asset `windows-x64.zip`), recherchée au plus une fois par 24 h à l'ouverture du panneau.
@@ -79,7 +81,7 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 
 - **Panneau** : 9 onglets (Ctrl+1…9), palette Ctrl+K, aide F1, Échap ou clic ailleurs pour fermer, thème, langue (français, anglais).
 - **Icône** : clic = panneau, molette = volume général, clic droit = niveaux d'écran, scènes, sortie suivante, micro, HUD, LED allumées, urgence, quitter. Infobulle : écran, son, scène, micro.
-- **Raccourcis globaux** (réglables, onglet Réglages) : Ctrl+Alt+C panneau, Ctrl+Alt+Fin / ↑ / ↓ écran, Ctrl+Alt+S sortie, Ctrl+Alt+H HUD, Ctrl+Alt+M micro, Ctrl+Alt+G mode jeu, Ctrl+Alt+L LED allumées / éteintes, Ctrl+Alt+Pause **urgence globale** (écran remis aussitôt sur le thread de l'icône, puis résolution, alimentation, micro, scène, LED dans leur état normal).
+- **Raccourcis globaux** (réglables, onglet Réglages) : Ctrl+Alt+C panneau, Ctrl+Alt+Fin / ↑ / ↓ écran, Ctrl+Alt+S sortie, Ctrl+Alt+H HUD, Ctrl+Alt+M micro, Ctrl+Alt+G mode jeu, Ctrl+Alt+L LED allumées / éteintes, Ctrl+Alt+I mode IA, Ctrl+Alt+Pause **urgence globale** (écran remis aussitôt sur le thread de l'icône, puis résolution, alimentation, micro, scène, LED dans leur état normal).
 - **Écran** (Pénombre) : niveaux avec aperçu au survol, curseur unique, teintes, zéro bleu, automatique (heures ou coucher du soleil), encore 15 min, pause, noir pur ; **réapplication** de la rampe 3 s après le passage d'un jeu à fiche et à chaque changement d'affichage.
 - **Son** (Mixeur) : sorties, volume général, une ligne par app avec vumètre, mémoire des volumes, **bascule automatique** casque/repli au branchement.
 - **Micro** : tous les micros coupés ensemble, voyant rouge dans un coin, **maintenir pour parler** (touche ou bouton de souris, entrée brute).
@@ -87,7 +89,10 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 - **Affichage** : mode actuel, favoris en un clic, tous les modes ; changement pour la session (pas au registre), rétabli par « Rétablir », l'urgence, la fin du jeu ou la sortie du Centre.
 - **Énergie** : plans (alias français/anglais), minuterie de veille (durée, heure, fin de la vidéo par SMTC) avec alerte annulable 60 s avant, anti-veille (durée, jusqu'à l'arrêt, tant qu'un exe tourne, écran allumé en option).
 - **LED** : liste des appareils (OpenRGB et éclairage dynamique de Windows) avec leurs zones et leur mode actuel ; une couleur partout ; modes matériels proposés par au moins un appareil ; tout éteindre ; couleur, mode ou « éteint » par appareil ; **nombre de LED** des zones redimensionnables (en-têtes ARGB D_LED1 et D_LED2 de la carte mère : 0 par défaut, `ResizeZone` du SDK, renvoyé à chaque connexion) ; lien avec chaque niveau de l'écran ; « laisser OpenRGB ». CLI `--led off|on|#RRGGBB|mode:<nom>`, commandes Ctrl+K, champ « LED » des scènes et des fiches par jeu (même syntaxe).
-- **Scènes** : Jeu (écran éclairé, notifications coupées, HUD, Vigie), Film (Soir, notifications coupées), Dodo (Nuit, veille dans 60 min), Travail (écran normal) ; modifiables (dont les LED).
+- **Scènes** : Jeu (écran éclairé, notifications coupées, HUD, Vigie), Film (Soir, notifications coupées), **Dodo = rituel du soir** (écran Grotte, LED éteintes, applis du soir fermées par WM_CLOSE, veille à la fin de la vidéo ou dans 30 min), Travail (écran normal), **IA** (écran éteint, LED éteintes, plan le plus performant — « max » : Performances optimales s'il existe, sinon élevées —, jamais de veille, médias en pause, HUD masqué, priorités) ; modifiables. Une Dodo d'origine (v0.3 et avant) est remplacée par la nouvelle ; la scène IA est ajoutée aux réglages existants.
+- **Je reviens** (onglet Énergie) : absent au verrouillage, ou après 2 min sans clavier ni souris (jamais avec une fenêtre plein écran au premier plan) : médias en pause, LED tamisées (jamais rallumées si l'écran les veut éteintes), micro coupé, écran éteint après 5 min. Retour (déverrouillage ou activité) : tout reprend ; la lecture ne repart que si le Centre l'avait mise en pause.
+- **Calcul d'IA** : scène IA à la main (Ctrl+Alt+I, Ctrl+K, `--scene ia`) ou automatique quand l'utilisateur est absent et que les programmes listés (python, ollama, LM Studio, koboldcpp…) chargent le GPU au-delà du seuil (40 %). Programmes d'IA en priorité « au-dessus de la normale », applis maison listées en « basse », rétablies à la fin ; rien n'est jamais tué. Fin du calcul (trois mesures basses de suite, ~45 s) : message avec la durée, redit au retour. Au retour de l'utilisateur, la scène IA s'arrête.
+- **Rituel du soir** : à l'heure du coucher (semaine : 23:30, vendredi et samedi : 00:30 ; réveils 7:30 et 9:30), rappel près de l'horloge « Il est 23:40 — 7 h 50 de sommeil avant le réveil », toutes les 10 min puis toutes les 5 min après 30 min ; l'écran baisse de 5 points à chaque rappel ; « Encore 10 min » deux fois, puis le rappel ne se ferme plus que par le rituel. Jeu ou vidéo en plein écran : le rappel passe dans le HUD (60 s). Bouton (onglet Énergie, Ctrl+K), `--rituel` (Stream Deck) : scène Dodo. Pas de rappel pendant une absence. Tâches (mode Dodo) peut appeler `Centre.exe --rituel` au lieu de `Penombre.exe --niveau nuit` : à faire côté Tâches.
 
 Mesures (release, mode test invisible, 10/12/2026) :
 
@@ -97,7 +102,7 @@ Mesures (release, mode test invisible, 10/12/2026) :
 | Démarrage + 8 images + capture PNG (la fenêtre est utilisable avant) | 464 ms |
 | RAM privée / ensemble de travail (panneau ouvert) | 20,1 Mo / 35,6 Mo (v0.2.0, connecté au faux OpenRGB : 21,3 Mo privés, 11 threads) |
 | Temps CPU consommé en 20 s, panneau ouvert sur l'Accueil, mode test (sans HUD) | 0 ms (v0.2.0 : aussi avec le fil des LED connecté au faux serveur OpenRGB) |
-| Tests | 80, sur matériel factice et faux serveur OpenRGB (+ lectures seules : WASAPI, plans, modes d'affichage) ; `lecture_reelle` (ignoré par défaut) lit la liste du vrai OpenRGB sans rien écrire |
+| Tests | 86, sur matériel factice et faux serveur OpenRGB (+ lectures seules : WASAPI, plans, modes d'affichage) ; `lecture_reelle` (ignoré par défaut) lit la liste du vrai OpenRGB sans rien écrire |
 
 ## 7. Intégrations
 
@@ -123,6 +128,7 @@ Mesures (release, mode test invisible, 10/12/2026) :
 - L'urgence remet écran, scène, résolution, alimentation et micros (s'ils ont été coupés par le Centre), pas les volumes.
 - Langue par défaut = celle de Windows (ici l'anglais) ; le français se choisit dans Réglages.
 - Commandes transmises à l'instance ouverte : le relais répond « ok » sans connaître le résultat (comme Pénombre avant). Les commandes du son tournent dans le processus appelant (résultat exact).
+- **Présence non vérifiée sur le vrai matériel** (règle §0) : inactivité, verrouillage (WTS), pause et reprise SMTC, écran éteint, charge GPU par processus, priorités, fermeture polie des applis, incrustation du soir. Sans compteurs « GPU Engine » (pilote ancien), la scène IA automatique ne part jamais.
 - Mode test : le HUD n'a pas de fenêtre, `basculer` y répond toujours « affiché ».
 - **LED non vérifiées sur le vrai matériel** en écriture (règle §0) : tout a été essayé sur un faux serveur. Seul essai réel (10/12/2026, lecture seule) : OpenRGB voit 4 barrettes Corsair Vengeance RGB Pro (SMBus i801 0x58 à 0x5B), la RTX 3070 Ti Zotac (NvAPI I2C 0x49) et la carte mère Z390 AORUS MASTER (USB IT8297 : en-têtes D_LED1 et D_LED2 à 0 LED tant que leur taille n'est pas réglée dans OpenRGB, « Resize »). Aucun clavier ni souris (VID 320F, 3554, 25A7) : ni OpenRGB 1.1, ni l'éclairage dynamique de Windows (0 appareil).
 - Service OpenRGB et tâche planifiée : le 10/12/2026 à 23:02 (2e invite UAC), le déclencheur « ouverture de session » de la tâche a été retiré : elle ne part plus qu'à la demande (le Centre, si le service est arrêté). Un seul OpenRGB tourne : le service.
@@ -133,5 +139,6 @@ Mesures (release, mode test invisible, 10/12/2026) :
 
 ## 9. Pistes (à valider)
 
+- Calcul d'IA : limites de puissance et fréquences du GPU (NVML) volontairement pas touchées (risque) ; piste à valider.
 - v2 : Bluetooth (casque en un clic, batteries avec alerte à 15 %), Réseau (DNS, appli qui consomme). Le « ping du serveur du jeu » demanderait l'admin (statistiques TCP) et ne voit pas l'UDP : à reformuler.
 - Commandes encore à documenter côté README : `--veille-a`, `--profil`, `--pause`, `--noir`, `--report` (anciennes commandes de Pénombre et Mixeur, inchangées).

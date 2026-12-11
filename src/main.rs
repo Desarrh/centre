@@ -12,7 +12,9 @@ mod hud;
 mod jeux;
 mod led;
 mod micro;
+mod presence;
 mod raccourcis;
+mod rappel;
 mod scenes;
 mod son;
 mod stockage;
@@ -30,13 +32,14 @@ use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::{Window, WindowId};
 
 /// Tables de traduction (le français est la langue source). Une par module, réunies.
-pub const LANGUES: [(&str, &str); 6] = [
+pub const LANGUES: [(&str, &str); 7] = [
     ("en", include_str!("../lang/en.txt")),
     ("en", include_str!("../lang/en-micro.txt")),
     ("en", include_str!("../lang/en-affichage.txt")),
     ("en", include_str!("../lang/en-energie.txt")),
     ("en", include_str!("../lang/en-hud.txt")),
     ("en", include_str!("../lang/en-led.txt")),
+    ("en", include_str!("../lang/en-presence.txt")),
 ];
 
 /// Icône du micro (absente du socle) : capsule, arc et pied. `barre` : micro coupé.
@@ -374,6 +377,8 @@ impl ApplicationHandler<UserEvent> for Runner {
                     }
                     // le fil des LED a du nouveau (liste, connexion) : juste redessiner
                     tray::Event::Led => None,
+                    tray::Event::Session(v) => a.session(v),
+                    tray::Event::Rappel(n) => a.rappel(n),
                 };
                 if let Some(a) = self.app.as_mut() {
                     a.maj_tray();

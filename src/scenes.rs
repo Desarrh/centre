@@ -32,11 +32,25 @@ pub struct Scene {
     pub vigie: bool,
     /// LED : `off`, `#RRGGBB`, `mode:<nom>` ; vide = ne rien changer
     pub led: String,
+    /// écran éteint par Windows au début de la scène (il se rallume au moindre mouvement)
+    pub ecran_eteint: bool,
+    /// aucune mise en veille pendant la scène
+    pub anti_veille: bool,
+    /// médias mis en pause (repris à la fin s'ils l'ont été par le Centre)
+    pub medias: bool,
+    /// HUD masqué pendant la scène
+    pub hud_masque: bool,
+    /// programmes d'IA au-dessus de la normale, applis maison en priorité basse (Présence)
+    pub priorites: bool,
+    /// veille à la fin de la vidéo en cours, sinon après `minuterie`
+    pub fin_video: bool,
+    /// applis maison fermées poliment (liste du rituel du soir)
+    pub fermer: bool,
 }
 
 impl Default for Scene {
     fn default() -> Self {
-        Scene { id: String::new(), nom: String::new(), ecran: Action::Garder, sortie: String::new(), notifications: false, hud: false, energie: String::new(), micro: false, minuterie: 0, vigie: false, led: String::new() }
+        Scene { id: String::new(), nom: String::new(), ecran: Action::Garder, sortie: String::new(), notifications: false, hud: false, energie: String::new(), micro: false, minuterie: 0, vigie: false, led: String::new(), ecran_eteint: false, anti_veille: false, medias: false, hud_masque: false, priorites: false, fin_video: false, fermer: false }
     }
 }
 
@@ -44,9 +58,29 @@ pub fn defaut() -> Vec<Scene> {
     vec![
         Scene { id: "jeu".into(), nom: "Jeu".into(), ecran: Action::Eclairer, notifications: true, hud: true, vigie: true, ..Default::default() },
         Scene { id: "film".into(), nom: "Film".into(), ecran: Action::Niveau("Soir".into()), notifications: true, ..Default::default() },
-        Scene { id: "dodo".into(), nom: "Dodo".into(), ecran: Action::Niveau("Nuit".into()), minuterie: 60, ..Default::default() },
+        dodo(),
         Scene { id: "travail".into(), nom: "Travail".into(), ecran: Action::Couper, ..Default::default() },
+        Scene { id: "ia".into(), nom: "IA".into(), ecran_eteint: true, led: "off".into(), energie: "max".into(), anti_veille: true, medias: true, hud_masque: true, priorites: true, ..Default::default() },
     ]
+}
+
+/// Dodo = le rituel du soir : écran en Grotte, LED éteintes, applis maison fermées, veille à la
+/// fin de la vidéo (ou dans 30 min).
+fn dodo() -> Scene {
+    Scene { id: "dodo".into(), nom: "Dodo".into(), ecran: Action::Niveau("Grotte".into()), led: "off".into(), minuterie: 30, fin_video: true, fermer: true, medias: false, ..Default::default() }
+}
+
+/// Réglages d'une version d'avant : scènes ajoutées depuis (IA), Dodo d'origine → rituel.
+fn completer(r: &mut Reglages) {
+    let ancienne = Scene { id: "dodo".into(), nom: "Dodo".into(), ecran: Action::Niveau("Nuit".into()), minuterie: 60, ..Default::default() };
+    for s in r.scenes.iter_mut().filter(|s| **s == ancienne) {
+        *s = dodo();
+    }
+    for d in defaut() {
+        if !r.scenes.iter().any(|s| s.id == d.id) {
+            r.scenes.push(d);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,6 +106,10 @@ pub struct Avant {
     pub vigie: bool,
     pub minuterie: bool,
     pub led: bool,
+    pub anti_veille: bool,
+    pub medias: Vec<String>,
+    pub hud_masque: bool,
+    pub priorites: Vec<(u32, u32)>,
 }
 
 pub struct Module {
@@ -83,7 +121,9 @@ pub struct Module {
 
 impl Module {
     pub fn new() -> Self {
-        Module { r: crate::stockage::charger("scenes"), active: None, avant: Avant::default(), sale: false }
+        let mut r = crate::stockage::charger("scenes");
+        completer(&mut r);
+        Module { r, active: None, avant: Avant::default(), sale: false }
     }
 
     /// Scène par identifiant ou par nom (`jeu`, `Jeu`, `game`…).
@@ -94,6 +134,8 @@ impl Module {
             "movie" => "film",
             "sleep" | "bedtime" => "dodo",
             "work" => "travail",
+            "ai" => "ia",
+            "bedtime-ritual" | "rituel" => "dodo",
             q => q,
         };
         self.r.scenes.iter().position(|s| s.id == alias || crate::son::model::plier(&s.nom) == q || crate::son::model::plier(tr!(&s.nom)) == q)
@@ -143,6 +185,13 @@ impl Module {
                     sale |= ui.checkbox(&mut s.hud, tr!("HUD affiché")).changed();
                     sale |= ui.checkbox(&mut s.micro, tr!("Micro coupé")).changed();
                     sale |= ui.checkbox(&mut s.vigie, tr!("Vigie : libérer la mémoire")).changed();
+                    sale |= ui.checkbox(&mut s.ecran_eteint, tr!("Écran éteint")).changed();
+                    sale |= ui.checkbox(&mut s.anti_veille, tr!("Jamais de veille")).changed();
+                    sale |= ui.checkbox(&mut s.medias, tr!("Pause des médias")).changed();
+                    sale |= ui.checkbox(&mut s.hud_masque, tr!("HUD masqué")).changed();
+                    sale |= ui.checkbox(&mut s.priorites, tr!("Priorité aux IA")).changed();
+                    sale |= ui.checkbox(&mut s.fin_video, tr!("Veille à la fin de la vidéo")).changed();
+                    sale |= ui.checkbox(&mut s.fermer, tr!("Fermer les applis du soir")).changed();
                 });
             });
         }
@@ -243,5 +292,17 @@ mod tests {
         assert_eq!(m.trouver("film"), Some(1));
         assert_eq!(m.trouver("dodo"), Some(2));
         assert_eq!(m.trouver("inconnue"), None);
+        assert_eq!(m.trouver("ia"), Some(4));
+    }
+
+    #[test]
+    fn ancienne_version_completee() {
+        let mut r = Reglages { scenes: defaut()[..4].to_vec() };
+        r.scenes[2] = Scene { id: "dodo".into(), nom: "Dodo".into(), ecran: Action::Niveau("Nuit".into()), minuterie: 60, ..Default::default() };
+        r.scenes[0].hud = false; // réglage de l'utilisateur : gardé
+        completer(&mut r);
+        assert_eq!(r.scenes.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["jeu", "film", "dodo", "travail", "ia"]);
+        assert_eq!(r.scenes[2], dodo());
+        assert!(!r.scenes[0].hud);
     }
 }

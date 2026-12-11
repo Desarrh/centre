@@ -200,6 +200,13 @@ impl Module {
         Ok(tr!("Plan d'alimentation : {n}", n = nom))
     }
 
+    /// Le plan le plus performant (« max » des scènes) : Performances optimales s'il existe,
+    /// sinon Performances élevées. GUID, ou `None` s'il n'y en a pas.
+    pub fn plus_performant(&self) -> Option<String> {
+        let plans = self.lire().0;
+        ALIAS[3].0.iter().chain(ALIAS[0].0).find_map(|n| trouver(&plans, n))
+    }
+
     /// Remet le plan d'avant. `None` : rien à faire.
     pub fn retablir(&mut self) -> Option<String> {
         let guid = self.avant.take().filter(|g| !g.is_empty())?;

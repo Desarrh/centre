@@ -34,6 +34,10 @@ pub enum Event {
     Affichage,
     /// LED : nouvel état du fil OpenRGB
     Led,
+    /// session verrouillée (vrai) ou déverrouillée
+    Session(bool),
+    /// clic sur le rappel du soir : 0 = « Encore 10 min », 1 = rituel
+    Rappel(u8),
 }
 
 /// Une ligne du menu de l'icône. `id == 0` : séparateur.
@@ -309,6 +313,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             toast_montrer();
             0
         }
+        // verrouillage de la session (WTSRegisterSessionNotification) : 7 = verrouillée, 8 = déverrouillée
+        0x02B1 => {
+            match wp {
+                7 => send(Event::Session(true)),
+                8 => send(Event::Session(false)),
+                _ => {}
+            }
+            0
+        }
         WM_DISPLAYCHANGE => {
             send(Event::Affichage);
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
@@ -430,6 +443,7 @@ pub fn start(sink: Sink) {
                 HWND_TOAST.store(t as isize, Ordering::Relaxed);
             }
             HWND_TRAY.store(hwnd as isize, Ordering::Relaxed);
+            windows_sys::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(hwnd, windows_sys::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION);
             icon(hwnd, true);
             PostMessageW(hwnd, WM_SET_HOTKEY, 0, 0);
             PostMessageW(hwnd, WM_SET_PARLER, 0, 0);

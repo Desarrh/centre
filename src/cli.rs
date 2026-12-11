@@ -10,9 +10,10 @@ use crate::app::{App, Onglet};
 use crate::{ecran, son};
 use socle::tr;
 
-pub const AIDE: &str = "Centre.exe --scene <jeu|film|dodo|travail>   (deuxième appel : fin de la scène)
+pub const AIDE: &str = "Centre.exe --scene <jeu|film|dodo|travail|ia>   (deuxième appel : fin de la scène)
 Centre.exe --urgence                     (tout remettre à la normale)
 Centre.exe --quitter                     (fermer le Centre, tout revient à la normale)
+Centre.exe --rituel                      (rituel du soir : scène Dodo)
 Centre.exe --micro <basculer|couper|activer>
 Centre.exe --hud <basculer|afficher|masquer>
 Centre.exe --led <off|on|#RRGGBB|mode:<nom>>
@@ -141,6 +142,7 @@ pub fn executer(app: &mut App, args: &[String]) -> (i32, String) {
             ok(String::new())
         }
         (None, "--urgence") => ok(app.urgence()),
+        (None, "--rituel") => ok(app.rituel()),
         (None, "--quitter") => {
             app.out.quit = true;
             ok(String::new())

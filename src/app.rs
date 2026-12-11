@@ -3,7 +3,7 @@
 //! Le dessin collecte des actions, appliquées ensuite (convention des apps).
 
 use crate::raccourcis::{self, Act};
-use crate::{affichage, avis, ecran, energie, hud, jeux, led, micro, scenes, son, tray};
+use crate::{affichage, avis, ecran, energie, hud, jeux, led, micro, presence, rappel, scenes, son, tray};
 use egui::{Ui, vec2};
 use serde::{Deserialize, Serialize};
 use socle::icons::{self, Icon, Look};
@@ -138,6 +138,15 @@ pub struct App {
     pub visible: bool,
     tip: String,
     a_retablir: serde_json::Value,
+    pub presence: presence::Module,
+    /// prochaine vérification de la présence (au plus toutes les 15 s)
+    presence_suivante: std::time::Instant,
+    /// micro coupé par l'absence (à rallumer au retour)
+    micro_absent: bool,
+    /// fin d'un calcul d'IA, redite au retour de l'utilisateur
+    calcul_fini: Option<String>,
+    /// rappel du soir dans le HUD jusqu'à cet instant
+    rappel_hud: Option<std::time::Instant>,
 }
 
 impl App {
@@ -190,6 +199,11 @@ impl App {
             visible: false,
             tip: String::new(),
             a_retablir: serde_json::Value::Null,
+            presence: presence::Module::new(test),
+            presence_suivante: std::time::Instant::now(),
+            micro_absent: false,
+            calcul_fini: None,
+            rappel_hud: None,
         };
         a.jeux.importer(&a.ecran.r.profils.clone(), &a.son.moteur.reglages.profils.clone(), &a.hud.r.jeux.clone(), &a.hud.r.exclus.clone());
         a.distribuer();
@@ -247,6 +261,7 @@ impl App {
             Act::Micro => self.micro.basculer(),
             Act::ModeJeu => self.basculer_scene(self.scenes.trouver("jeu")?),
             Act::Led => self.led.basculer(),
+            Act::ModeIa => self.basculer_scene(self.scenes.trouver("ia")?),
         })
     }
 
@@ -302,15 +317,41 @@ impl App {
             avant.hud = true;
             self.hud.forcer(Some(true));
         }
-        if !s.energie.is_empty() {
-            match self.energie.activer(&s.energie) {
+        // « max » : le plan le plus performant (Performances optimales gardé s'il est actif)
+        let plan = if s.energie == "max" { self.energie.plus_performant() } else { Some(s.energie.clone()).filter(|p| !p.is_empty()) };
+        if let Some(p) = plan {
+            match self.energie.activer(&p) {
                 Ok(_) => avant.energie = true,
                 Err(e) => avis::erreur(e),
             }
         }
-        if s.minuterie > 0 {
+        if s.fin_video && self.presence.lecture() {
+            self.energie.minuterie_video();
+            avant.minuterie = true;
+        } else if s.minuterie > 0 {
             self.energie.minuterie(s.minuterie);
             avant.minuterie = true;
+        }
+        if s.anti_veille {
+            self.energie.anti_veille(None);
+            avant.anti_veille = true;
+        }
+        if s.medias {
+            avant.medias = self.presence.pause_medias();
+        }
+        if s.hud_masque {
+            self.hud.forcer(Some(false));
+            avant.hud_masque = true;
+        }
+        if s.priorites {
+            avant.priorites = self.presence.priorites();
+        }
+        if s.fermer {
+            self.flush();
+            self.presence.fermer_applis();
+        }
+        if s.ecran_eteint && !test {
+            tray::eteindre_ecran();
         }
         if s.vigie {
             scenes::vigie(true);
@@ -349,6 +390,14 @@ impl App {
         if a.minuterie {
             self.energie.annuler_minuterie();
         }
+        if a.anti_veille {
+            self.energie.arreter_anti_veille();
+        }
+        self.presence.reprendre_medias(&a.medias);
+        if a.hud_masque {
+            self.hud.forcer(None);
+        }
+        self.presence.retablir_priorites(&a.priorites);
         if a.vigie {
             scenes::vigie(false);
         }
@@ -402,6 +451,10 @@ impl App {
         }
         if self.micro.est_coupe() {
             tip.push_str(&format!(" · {}", tr!("micro coupé")));
+        }
+        let p = self.presence.resume();
+        if !p.is_empty() {
+            tip.push_str(&format!(" · {p}"));
         }
         if tip != self.tip {
             tray::set_tip(&tip);
@@ -504,7 +557,8 @@ impl App {
     }
 
     pub fn tick(&mut self) -> Option<Duration> {
-        let mut t = [self.ecran.tick(), self.son.tick(), self.micro.tick(), self.affichage.tick(), self.energie.tick()].into_iter().flatten().min();
+        let p = self.tick_presence();
+        let mut t = [self.ecran.tick(), self.son.tick(), self.micro.tick(), self.affichage.tick(), self.energie.tick(), p].into_iter().flatten().min();
         if self.sale {
             self.sale = false;
             if let Err(e) = crate::stockage::sauver("centre", &self.r) {
@@ -536,6 +590,7 @@ impl App {
         self.jeux.flush();
         self.hud.flush();
         self.led.flush();
+        self.presence.flush();
         if std::mem::take(&mut self.sale) {
             let _ = crate::stockage::sauver("centre", &self.r);
         }
@@ -579,6 +634,118 @@ impl App {
         let _ = std::fs::remove_file(crate::stockage::dossier().join("a-retablir.json"));
     }
 
+    // --- présence : absent, calcul d'IA, soir -------------------------------------------------
+
+    /// Toutes les 15 s au plus (et à chaque verrouillage) : ce que la présence demande.
+    fn tick_presence(&mut self) -> Option<Duration> {
+        let now = std::time::Instant::now();
+        if self.rappel_hud.is_some_and(|t| now >= t) {
+            self.rappel_hud = None;
+            hud::overlay::message(None);
+            self.hud.forcer(None);
+        }
+        let r = self.presence.reveil()?;
+        if now >= self.presence_suivante {
+            self.presence_suivante = now + r;
+            let a = self.presence.tick();
+            self.appliquer_presence(a);
+        }
+        Some(self.presence_suivante.saturating_duration_since(now))
+    }
+
+    pub fn session(&mut self, verrou: bool) -> Option<String> {
+        let a = self.presence.session(verrou);
+        self.appliquer_presence(a);
+        None
+    }
+
+    fn appliquer_presence(&mut self, actions: Vec<presence::Action>) {
+        let test = socle::testmode::enabled();
+        for a in actions {
+            match a {
+                presence::Action::Partir => {
+                    self.led.absent = self.presence.r.absent_led;
+                    if self.presence.r.absent_micro && !self.micro.est_coupe() {
+                        self.micro.couper(true);
+                        self.micro_absent = true;
+                    }
+                }
+                presence::Action::Revenir => {
+                    self.led.absent = false;
+                    if std::mem::take(&mut self.micro_absent) {
+                        self.micro.couper(false);
+                    }
+                    // le calcul d'IA tournait pour l'absence : tout revient
+                    let ia = self.scenes.trouver("ia");
+                    if ia.is_some() && self.scenes.active == ia {
+                        self.basculer_scene(ia.unwrap());
+                    }
+                    self.presence.ia_auto = false;
+                    if let Some(m) = self.calcul_fini.take() {
+                        avis::ok(m);
+                    }
+                }
+                presence::Action::EteindreEcran => {
+                    if !test {
+                        tray::eteindre_ecran();
+                    }
+                }
+                presence::Action::IaDebut => {
+                    if let Some(i) = self.scenes.trouver("ia").filter(|_| self.scenes.active.is_none()) {
+                        self.basculer_scene(i);
+                    } else {
+                        self.presence.ia_auto = false;
+                    }
+                }
+                presence::Action::IaFin(d) => {
+                    let m = tr!("Calcul d'IA terminé, après {d}", d = duree(d));
+                    if self.presence.ia_auto {
+                        if let Some(i) = self.scenes.trouver("ia").filter(|i| self.scenes.active == Some(*i)) {
+                            self.basculer_scene(i);
+                        }
+                        self.presence.ia_auto = false;
+                    }
+                    avis::ok(m.clone());
+                    self.calcul_fini = Some(m);
+                }
+                presence::Action::Rappel(t, sursis) => {
+                    rappel::montrer(&t, sursis);
+                    if self.presence.r.baisse > 0 {
+                        self.ecran.pas(-self.presence.r.baisse);
+                    }
+                }
+                presence::Action::RappelHud(t) => {
+                    hud::overlay::message(Some(t));
+                    self.hud.forcer(Some(true));
+                    self.rappel_hud = Some(std::time::Instant::now() + Duration::from_secs(60));
+                }
+            }
+        }
+        self.maj_tray();
+    }
+
+    /// Clic sur le rappel du soir.
+    pub fn rappel(&mut self, n: u8) -> Option<String> {
+        Some(match n {
+            0 if self.presence.sursis() => tr!("Encore 10 min").into(),
+            0 => tr!("Plus de sursis ce soir").into(),
+            _ => self.rituel(),
+        })
+    }
+
+    /// Rituel du soir : scène Dodo (état enregistré, applis du soir fermées, écran Grotte, LED
+    /// éteintes, veille à la fin de la vidéo), plus de rappel ce soir.
+    pub fn rituel(&mut self) -> String {
+        self.presence.rituel_fait();
+        rappel::cacher();
+        let Some(i) = self.scenes.trouver("dodo") else { return String::new() };
+        if self.scenes.active == Some(i) {
+            return tr!("Rituel du soir déjà lancé").into();
+        }
+        self.basculer_scene(i);
+        tr!("Rituel du soir : bonne nuit").into()
+    }
+
     pub fn ouvrir_onglet(&mut self, o: Onglet) {
         if self.r.onglet != o {
             self.r.onglet = o;
@@ -609,6 +776,7 @@ impl App {
         v.push(Command::new("aide", tr!("Aide")).keys("F1").group(tr!("Fenêtre")));
         v.push(Command::new("fermer", tr!("Fermer le panneau")).keys(socle::i18n::keys("Échap")).group(tr!("Fenêtre")));
         v.push(Command::new("molette", tr!("Molette sur l'icône : volume général")).group(tr!("Fenêtre")).enabled(false));
+        v.push(Command::new("rituel", tr!("Rituel du soir")).group(tr!("Scènes")));
         v.push(Command::new("quitter", tr!("Quitter le Centre")).group(tr!("Fenêtre")));
         v
     }
@@ -643,6 +811,7 @@ impl App {
             "aide" => self.aide = true,
             "fermer" => self.out.hide = true,
             "quitter" => self.out.quit = true,
+            "rituel" => avis::info(self.rituel()),
             _ => {}
         }
     }
@@ -773,7 +942,14 @@ impl App {
                 }
             }
             Onglet::Affichage => self.affichage.ui(ui, pal),
-            Onglet::Energie => self.energie.ui(ui, pal),
+            Onglet::Energie => {
+                self.energie.ui(ui, pal);
+                ui.add_space(12.0);
+                if self.presence.en_soiree() && ui.button(tr!("Rituel du soir")).clicked() {
+                    avis::info(self.rituel());
+                }
+                self.presence.ui(ui, pal);
+            }
             Onglet::Led => self.led.ui(ui, pal, &niveaux),
             Onglet::Reglages => {
                 self.reglages(ui, pal);
@@ -957,6 +1133,12 @@ impl App {
     }
 }
 
+/// « 1 h 23 » ou « 45 min ».
+fn duree(d: Duration) -> String {
+    let m = d.as_secs() / 60;
+    if m >= 60 { format!("{} h {:02}", m / 60, m % 60) } else { tr!("{n} min", n = m) }
+}
+
 /// Icône de l'onglet LED (absente du socle) : trois points rouge, vert, bleu.
 fn led_icone(p: &egui::Painter, r: egui::Rect) {
     for (i, c) in [egui::Color32::from_rgb(229, 59, 59), egui::Color32::from_rgb(60, 190, 90), egui::Color32::from_rgb(60, 120, 240)].into_iter().enumerate() {
@@ -1034,6 +1216,35 @@ mod tests {
         a.urgence();
         a.tick();
         assert_eq!(a.led.effectif().0, a.led.r.normal);
+    }
+
+    #[test]
+    fn absent_ia_retour_et_rituel() {
+        use presence::Action as P;
+        let mut a = app();
+        let ia = a.scenes.trouver("ia").unwrap();
+        a.micro.couper(false);
+        a.appliquer_presence(vec![P::Partir, P::IaDebut]);
+        assert!(a.led.absent && a.micro.est_coupe());
+        assert_eq!(a.scenes.active, Some(ia));
+        assert_eq!(a.led.effectif().0, Some(led::Effet::Eteint), "scène IA : LED éteintes");
+        assert!(a.energie.resume().contains("anti-veille"));
+        // fin du calcul pendant l'absence : la scène s'arrête, le message attend le retour
+        a.presence.ia_auto = true;
+        a.appliquer_presence(vec![P::IaFin(Duration::from_secs(5000))]);
+        assert_eq!(a.scenes.active, None);
+        assert!(!a.energie.resume().contains("anti-veille"));
+        a.appliquer_presence(vec![P::Revenir]);
+        assert!(!a.led.absent && !a.micro.est_coupe() && a.calcul_fini.is_none());
+        // rituel : scène Dodo (Grotte, LED éteintes), une seule fois
+        let dodo = a.scenes.trouver("dodo").unwrap();
+        a.rituel();
+        assert_eq!(a.scenes.active, Some(dodo));
+        assert_eq!(a.ecran.scene, Some(ecran::model::Action::Niveau("Grotte".into())));
+        assert_eq!(a.led.effectif().0, Some(led::Effet::Eteint));
+        a.rituel();
+        assert_eq!(a.scenes.active, Some(dodo), "deuxième appel : la scène reste");
+        assert_eq!(duree(Duration::from_secs(5000)), "1 h 23");
     }
 
     #[test]

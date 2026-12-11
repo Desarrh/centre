@@ -10,7 +10,7 @@ mod capteurs;
 mod etw;
 mod images;
 mod jeux;
-mod overlay;
+pub mod overlay;
 mod ping;
 pub mod reglages;
 

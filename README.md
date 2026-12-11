@@ -14,20 +14,22 @@ Centre replaces three earlier apps and keeps their commands working:
 | **Gaming** | In-game overlay (FPS via ETW, no injection), game mode, per-game profiles | HUD |
 | **Display** | Resolution and refresh rate in one click, or per game | new |
 | **Power** | Power plan per game or scene, sleep timer (in N min, at a time, at the end of the video), keep-awake | new |
+| **Away / AI / bedtime** | Pause media, dim LEDs and mute the mic when you leave; full-performance AI scene while you are away (no sleep, priorities, end-of-job notice); bedtime reminders that get more insistent | new |
 | **LEDs** | Every RGB device OpenRGB sees (motherboard, RAM, GPU, ARGB strips, keyboards, mice) plus Windows Dynamic Lighting and its own driver for the GIGABYTE AORUS WATERFORCE X liquid cooler: one color, hardware modes, all off, per device; dim red in the evening and off at night with the screen levels | new |
 
-**Scenes** apply several settings at once (Gaming, Movie, Bedtime, Work); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD, LEDs.
+**Scenes** apply several settings at once (Gaming, Movie, Bedtime ritual, Work, AI); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD, LEDs.
 
 ## Shortcuts (all configurable)
 
-`Ctrl+Alt+C` open/close · `Ctrl+Alt+End` next screen level · `Ctrl+Alt+↑/↓` brighter/dimmer · `Ctrl+Alt+S` next audio output · `Ctrl+Alt+H` HUD · `Ctrl+Alt+M` mic · `Ctrl+Alt+G` game mode · `Ctrl+Alt+L` LEDs on/off · `Ctrl+Alt+Pause` **panic: everything back to normal** · scroll on the tray icon: master volume · `Ctrl+K` command palette · `F1` help.
+`Ctrl+Alt+C` open/close · `Ctrl+Alt+End` next screen level · `Ctrl+Alt+↑/↓` brighter/dimmer · `Ctrl+Alt+S` next audio output · `Ctrl+Alt+H` HUD · `Ctrl+Alt+M` mic · `Ctrl+Alt+G` game mode · `Ctrl+Alt+L` LEDs on/off · `Ctrl+Alt+I` AI mode · `Ctrl+Alt+Pause` **panic: everything back to normal** · scroll on the tray icon: master volume · `Ctrl+K` command palette · `F1` help.
 
 ## Command line
 
 ```
-Centre.exe --scene <jeu|film|dodo|travail>
+Centre.exe --scene <jeu|film|dodo|travail|ia>
 Centre.exe --urgence
 Centre.exe --quitter
+Centre.exe --rituel
 Centre.exe --led <off|on|#RRGGBB|mode:<name>>
 Centre.exe --micro <basculer|couper|activer>
 Centre.exe --hud <basculer|afficher|masquer>

@@ -1,6 +1,6 @@
 # Centre — stack technique
 
-Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.5.0. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
+Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.5.1. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
 
 ## 1. But et direction
 
@@ -17,7 +17,7 @@ Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichag
 |---|---|
 | Langage | Rust 2024 |
 | UI | egui 0.37 + winit 0.30, rendu CPU (`softbuffer` + `hdrshot-egui-backend`), comme les autres apps |
-| Socle | `socle` v0.2.0, features `ui`, `settings`, `crash`, `instance`, `update`, `testmode`, `habillage` (fond d'image, verre, accent tiré de l'image) ; `i18n` (`tr!`) toujours compilé |
+| Socle | `socle` v0.2.1, features `ui`, `settings`, `crash`, `instance`, `update`, `testmode`, `habillage` (fond d'image, verre, accent tiré de l'image) ; `i18n` (`tr!`) toujours compilé |
 | Win32 | `windows-sys` 0.61 (GDI, DDC/CI `dxva2`, rampe gamma, loupe, `ChangeDisplaySettingsExW`, `powrprof`, ETW, ICMP, PDH, registre, entrée brute) |
 | COM / WinRT | `windows` 0.62 : WASAPI (sessions, `IAudioEndpointVolume` sortie et micros, `IMMNotificationClient`), `IPolicyConfig` (sortie par défaut, non documentée), SMTC (`GlobalSystemMediaTransportControlsSessionManager`), éclairage dynamique (`Windows.Devices.Lights.LampArray`) |
 | LED | client maison du **serveur SDK d'OpenRGB** (TCP 127.0.0.1:6742, protocole 3, ~300 lignes, sans dépendance) ; OpenRGB 1.1 + PawnIO 2.2.0 installés à part (admin), voir §7 |
@@ -33,8 +33,8 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 
 | Fichier | Rôle |
 |---|---|
-| `src/main.rs` | Boucle winit, rendu CPU, fenêtre centrée 1200 × 760 cachée à la perte du focus, ligne de commande avant toute fenêtre, instance unique, relance détachée |
-| `src/dessin.rs` | Habillage : verre (2 surfaces), sections à filets, curseur et interrupteur plats |
+| `src/main.rs` | Boucle winit, rendu CPU, fenêtre centrée 1600 × 1000 (réduite à l'écran s'il le faut) cachée à la perte du focus, ligne de commande avant toute fenêtre, instance unique, relance détachée |
+| `src/dessin.rs` | Habillage : verre, sections à filets, curseur plat, grand curseur vertical, bouton rond |
 | `src/app.rs` | Le panneau (colonne d'onglets + contenu), palette Ctrl+K, aide F1, thème, langue, mise à jour ; liens entre modules : raccourcis, menu de l'icône, **scènes**, **fiches par jeu**, **urgence globale** |
 | `src/tray.rs` | Thread de la zone de notification : icône, menu (fourni par `app`), molette sur l'icône, raccourcis globaux (liste réglable), touche « parler » (entrée brute), premier plan (`SetWinEventHook`), `WM_DISPLAYCHANGE`, fin de processus, toast GDI, clé `Run` |
 | `src/cli.rs` | Commandes du Centre et des anciennes applis (`--de penombre`, `--de mixeur`, `--de hud`) |
@@ -64,13 +64,15 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 
 ## 4. Direction artistique
 
-Habillage du socle v0.2.0 (v0.5.0 du Centre), identité `identite::CENTRE` : fond Windows Spotlight par défaut (réglable : image, dossier, fond d'écran Windows, uni ; glisser une image sur la fenêtre), accent tiré de l'image (un seul accent + neutres), titres en Segoe UI Black (famille `display`, aussi pour les titres de section et les valeurs clés, au lieu de charger Segoe UI Bold).
+Habillage du socle v0.2.1 (v0.5.1 du Centre), identité `identite::CENTRE` : fond Windows Spotlight par défaut (réglable : image, dossier, fond d'écran Windows, uni ; glisser une image sur la fenêtre), accent tiré de l'image (un seul accent + neutres), titres en Segoe UI Black (famille `display`, aussi pour les titres de section et les valeurs clés, au lieu de charger Segoe UI Bold).
 
-- **Sobre, par choix de l'utilisateur** (11/12/2026) : pas de halos ni d'ombres colorées, pas de dégradés, pas de tuiles « bento » identiques, pas de texte de remplissage. Du verre sur deux surfaces seulement : la **colonne d'onglets** (gauche, 206 px, logo, 9 onglets avec Ctrl+1…9, onglet actif en aplat d'accent) et le **panneau de contenu** ; dedans, des sections en aplat séparées par des filets fins (`dessin::section`).
-- **En-tête** de chaque onglet : titre (Black 26) et l'état réel en une ligne (résumé du module).
-- **Accueil** par importance : Écran (niveaux, curseur unique) et Son (volume général, sorties) en haut et en grand ; puis scènes et bascules (micro coupé, mode jeu, HUD, anti-veille, avec leur raccourci) ; puis Énergie, LED (couleurs d'un clic, tout éteindre), Affichage et jeu en cours, en colonnes plus étroites. Un titre de section ouvre son onglet.
-- Contrôles : curseur plat (rail 6 px, bouton blanc), interrupteur plat ; micro coupé en rouge `#E53B3B` (sens d'état, comme le voyant GDI). Animations : survols de 150 ms seulement.
-- Maquettes de départ (bento et cockpit) : `C:\Dev\maquettes\centre\` ; rendu final : `final.png`. Toast GDI bleu nuit près de l'horloge ; logo : carré bleu nuit, trois curseurs ambré, bleu, vert (`assets/make_icon.py`).
+- **Maquette B (tuiles) avec la colonne de la maquette A**, choix de l'utilisateur (11/12/2026), référence stricte depuis la v0.5.1 : des éléments séparés qui **flottent sur le fond d'image**, visible entre eux. Pas de halos ni d'ombres colorées, pas de « Bonsoir », pas de barre arc-en-ciel.
+- **Colonne d'onglets** en verre (gauche, 206 px, logo, 9 onglets avec Ctrl+1…9, onglet actif en aplat d'accent), arrondi 20 (celui de l'identité).
+- **Accueil** en grille de 6 × 4 tuiles de verre séparées (écart 16 px), de tailles selon l'usage : deux **grands curseurs verticaux** (luminosité puis rétroéclairage au-delà de 100, avec le niveau de l'écran qui passe au suivant d'un clic ; volume général), **Scènes** en boutons ronds (un deuxième clic termine), une tuile par **bascule** (micro, mode jeu, HUD, anti-veille : bouton rond, état en clair, raccourci), **Sortie** (lignes, la sortie active en couleurs inversées), **Affichage** et **Énergie** (la valeur en grand ; minuterie de veille 30 / 60 / 90 min), **LED** (couleurs d'un clic, tout éteindre), **Jeu en cours**. Le titre d'une tuile ouvre son onglet.
+- **Autres onglets** : un panneau de verre ; en-tête (titre Black 26 et l'état réel en une ligne), sections en aplat séparées par des filets fins (`dessin::section`).
+- **Thème** : Sombre / Clair / Comme Windows (par défaut, suivi en direct) dans Réglages → Apparence et Ctrl+K (fournis par le socle) ; le bouton soleil / lune de la colonne choisit clair ou sombre. L'ancien réglage `sombre` (≤ 0.5.0) est converti une fois.
+- Contrôles : curseur plat (rail 6 px, bouton blanc), grand curseur vertical (rempli par le bas, icône dedans), bouton rond (accent quand il est actif, gris neutre sinon) ; élément choisi en couleurs inversées (blanc sur sombre, encre sur clair) ; micro coupé en rouge `#E53B3B` (sens d'état, comme le voyant GDI). Animations : survols de 150 ms seulement.
+- Maquettes de départ (bento et cockpit) : `C:\Dev\maquettes\centre\` ; rendu final : `final-sombre.png`, `final-clair.png` (v0.5.1, 1600 × 1000 comme les maquettes). Toast GDI bleu nuit près de l'horloge ; logo : carré bleu nuit, trois curseurs ambré, bleu, vert (`assets/make_icon.py`).
 
 ## 5. Conventions
 
@@ -100,6 +102,8 @@ Habillage du socle v0.2.0 (v0.5.0 du Centre), identité `identite::CENTRE` : fon
 - **Je reviens** (onglet Énergie) : absent au verrouillage, ou après 2 min sans clavier ni souris (jamais avec une fenêtre plein écran au premier plan) : médias en pause, LED tamisées (jamais rallumées si l'écran les veut éteintes), micro coupé, écran éteint après 5 min. Retour (déverrouillage ou activité) : tout reprend ; la lecture ne repart que si le Centre l'avait mise en pause.
 - **Calcul d'IA** : scène IA à la main (Ctrl+Alt+I, Ctrl+K, `--scene ia`) ou automatique quand l'utilisateur est absent et que les programmes listés (python, ollama, LM Studio, koboldcpp…) chargent le GPU au-delà du seuil (40 %). Programmes d'IA en priorité « au-dessus de la normale », applis maison listées en « basse », rétablies à la fin ; rien n'est jamais tué. Fin du calcul (trois mesures basses de suite, ~45 s) : message avec la durée, redit au retour. Au retour de l'utilisateur, la scène IA s'arrête.
 - **Rituel du soir** : à l'heure du coucher (semaine : 23:30, vendredi et samedi : 00:30 ; réveils 7:30 et 9:30), rappel près de l'horloge « Il est 23:40 — 7 h 50 de sommeil avant le réveil », toutes les 10 min puis toutes les 5 min après 30 min ; l'écran baisse de 5 points à chaque rappel ; « Encore 10 min » deux fois, puis le rappel ne se ferme plus que par le rituel. Jeu ou vidéo en plein écran : le rappel passe dans le HUD (60 s). Bouton (onglet Énergie, Ctrl+K), `--rituel` (Stream Deck) : scène Dodo. Pas de rappel pendant une absence. Tâches (mode Dodo) peut appeler `Centre.exe --rituel` au lieu de `Penombre.exe --niveau nuit` : à faire côté Tâches.
+
+Mesures v0.5.1 (tuiles, fenêtre 1600 × 1000, thème), même méthode, 0.5.0 puis 0.5.1 à la suite : démarrage **170 → 163 ms** ; CPU au repos sur 20 s **0 → 0 ms** ; RAM privée **22,8 → 29,3 Mo** (fenêtre 1,75 fois plus grande : tampons d'image et de verre) ; exe **10,13 → 10,19 Mo**.
 
 Mesures v0.5.0 (habillage), même méthode avant / après (release, mode test invisible, réglages de test, 3 essais, médiane, machine chargée par d'autres builds) : démarrage + 8 images + capture **~140-170 ms → ~160-200 ms** ; CPU au repos sur 20 s **0 ms → 0 ms** (un essai à 16 ms des deux côtés, grain de l'horloge) ; RAM privée **20,7 → 22,9 Mo** (fond et verre en cache mémoire) ; exe **7,75 → 10,1 Mo** (décodage d'images de la feature `habillage`). Fond prêt ~250-350 ms après le lancement quand il est en cache.
 

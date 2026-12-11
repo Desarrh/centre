@@ -1,13 +1,15 @@
-//! Habillage du Centre (socle v0.2.0), sobre : du verre seulement sur la colonne d'onglets et
-//! sur le panneau de contenu ; dedans, des sections en aplat séparées par des filets fins.
+//! Habillage du Centre (socle v0.2.1), d'après la maquette B : colonne d'onglets en verre, et
+//! sur l'Accueil des tuiles de verre séparées qui flottent sur le fond d'image ; les autres
+//! onglets dans un panneau de verre, sections en aplat séparées par des filets fins.
 //! L'app pose l'état de l'habillage dans la mémoire d'egui à chaque image ([`style`]).
 
 use egui::{Color32, CornerRadius, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use socle::icons::{self, Icon};
 use socle::theme::{self, Palette};
 use std::ops::RangeInclusive;
 
-/// Arrondi des deux surfaces de verre (net, sans effet « bulle »).
-pub const ARRONDI: f32 = 12.0;
+/// Arrondi des surfaces de verre (celui de l'identité du Centre).
+pub const ARRONDI: f32 = 20.0;
 
 /// Ce que le dessin a besoin de savoir de l'habillage, pour l'image en cours.
 #[derive(Clone, Copy, Default)]
@@ -54,6 +56,63 @@ pub fn verre(ui: &Ui, p: &Palette, r: Rect, rayon: f32) {
     } else {
         ui.painter().rect(r, CornerRadius::same(rayon as u8), p.surface, Stroke::new(1.0, p.border), StrokeKind::Inside);
     }
+}
+
+/// Élément choisi, en couleurs inversées : (fond, texte). Blanc sur sombre, encre sur clair.
+pub fn inverse(ui: &Ui) -> (Color32, Color32) {
+    if etat(ui.ctx()).sombre { (Color32::WHITE.gamma_multiply(0.92), theme::hex(0x101018)) } else { (theme::hex(0x1C2230), Color32::WHITE) }
+}
+
+/// Texte sur une ligne, coupé par « … » au-delà de `largeur` ; `pos` = bord gauche, milieu.
+pub fn ligne(ui: &Ui, pos: egui::Pos2, texte: impl Into<String>, font: FontId, c: Color32, largeur: f32) -> Rect {
+    let mut job = egui::text::LayoutJob::simple_singleline(texte.into(), font, c);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(largeur.max(10.0));
+    let g = ui.painter().layout_job(job);
+    let r = Rect::from_min_size(pos2(pos.x, pos.y - g.size().y / 2.0), g.size());
+    ui.painter().galley(r.min, g, c);
+    r
+}
+
+/// Grand curseur vertical (luminosité, volume) : rail arrondi, rempli par le bas, icône dans le
+/// remplissage. Clic ou glissé ; flèches haut / bas quand il a le focus.
+#[allow(clippy::too_many_arguments)]
+pub fn curseur_vertical(ui: &mut Ui, id: Id, r: Rect, v: &mut f32, plage: RangeInclusive<f32>, plein: Color32, icone: Icon, c_icone: Color32) -> egui::Response {
+    let p = pal(ui);
+    let mut resp = ui.interact(r, id, Sense::click_and_drag());
+    let (a, b) = (*plage.start(), *plage.end());
+    let avant = *v;
+    if let Some(pos) = resp.interact_pointer_pos() {
+        *v = a + ((r.bottom() - pos.y) / r.height()).clamp(0.0, 1.0) * (b - a);
+    }
+    if resp.has_focus() {
+        let d = ui.input(|i| i.num_presses(egui::Key::ArrowUp) as f32 - i.num_presses(egui::Key::ArrowDown) as f32);
+        if d != 0.0 {
+            *v = (*v + d * (b - a) / 100.0).clamp(a, b);
+        }
+    }
+    if *v != avant {
+        resp.mark_changed();
+    }
+    let t = ((*v - a) / (b - a)).clamp(0.0, 1.0);
+    let k = (r.width() / 4.0).min(22.0);
+    let rayon = CornerRadius::same(k as u8);
+    ui.painter().rect_filled(r, rayon, p.soft);
+    let h = r.height() * t;
+    if h >= 1.0 {
+        ui.painter().rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - h), r.max), CornerRadius::same(k.min(h / 2.0) as u8), plein);
+    }
+    let c = if h >= 44.0 { c_icone } else { p.text };
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.bottom() - 24.0), vec2(22.0, 22.0)), icone, c);
+    if resp.has_focus() {
+        ui.painter().rect_stroke(r.expand(3.0), rayon, Stroke::new(1.5, p.accent), StrokeKind::Outside);
+    }
+    resp
+}
+
+/// Bouton rond (scènes, bascules) : plein d'accent quand il est actif, sans halo.
+pub fn rond(ui: &Ui, c: egui::Pos2, rayon: f32, fond: Color32, icone: Icon, c_icone: Color32) {
+    ui.painter().circle_filled(c, rayon, fond);
+    icons::paint(ui.painter(), Rect::from_center_size(c, vec2(rayon * 0.8, rayon * 0.8)), icone, c_icone);
 }
 
 /// Filet horizontal fin sur toute la largeur.
@@ -103,17 +162,6 @@ pub fn curseur(ui: &mut Ui, v: &mut f32, plage: RangeInclusive<f32>, largeur: f3
     if resp.has_focus() {
         ui.painter().circle_stroke(c, 11.0, Stroke::new(1.5, p.accent));
     }
-    resp
-}
-
-/// Interrupteur plat (40 × 22) ; `couleur` quand il est allumé.
-pub fn interrupteur(ui: &mut Ui, on: bool, couleur: Color32) -> egui::Response {
-    let p = pal(ui);
-    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
-    let t = socle::theme::anim::t(ui.ctx(), resp.id.with("on"), on);
-    ui.painter().rect(r, CornerRadius::same(11), theme::blend(p.soft, couleur, t), Stroke::new(1.0, if on { Color32::TRANSPARENT } else { p.border }), StrokeKind::Inside);
-    let c = pos2(r.left() + 11.0 + t * 18.0, r.center().y);
-    ui.painter().circle_filled(c, 8.0, if on { Color32::WHITE } else { p.muted });
     resp
 }
 

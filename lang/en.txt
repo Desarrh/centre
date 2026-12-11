@@ -187,3 +187,12 @@ fiche : {r} = profile: {r}
 fiche sans réglage = profile with no setting
 pas de fiche pour cette appli = no profile for this app
 écran {n} = screen {n}
+
+# --- accueil en tuiles (0.5.1) ---
+Niveau suivant ({k}) = Next level ({k})
+Sortie = Output
+activée = on
+affiché = shown
+désactivée = off
+inactif = off
+masqué = hidden

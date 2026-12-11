@@ -81,3 +81,5 @@ OpenRGB trop ancien (il faut la 0.7 ou plus) = OpenRGB is too old (0.7 or later 
 OpenRGB non utilisé en mode test = OpenRGB not used in test mode
 {z} : nombre de LED = {z}: number of LEDs
 Rien n'est branché ? Essayez 8, 16, 32… = Nothing plugged in? Try 8, 16, 32…
+Watercooling AORUS WATERFORCE X (pilote du Centre ; ses ventilateurs suivent la pompe) = AORUS WATERFORCE X liquid cooler (Centre's own driver; its fans follow the pump)
+Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement. = Color only, like GIGABYTE Control Center. Close GIGABYTE Control Center: both would fight over the pump. Applied at the next start.

@@ -1,6 +1,6 @@
 # Centre — stack technique
 
-Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.2.2. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
+Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.3.0. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
 
 ## 1. But et direction
 
@@ -49,7 +49,7 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 | `src/affichage.rs` | Modes d'affichage (`EnumDisplaySettingsW`, `ChangeDisplaySettingsExW` sans écriture au registre), favoris |
 | `src/energie.rs`, `src/energie/win.rs` | Plans d'alimentation, minuterie de mise en veille (durée, heure, fin de la vidéo par SMTC) avec alerte annulable, anti-veille |
 | `src/hud/` | HUD : `overlay.rs` (fenêtre GDI sur son thread), `etw.rs`, `images.rs`, `capteurs.rs`, `ping.rs`, `jeux.rs`, `reglages.rs` ; `mod.rs` = onglet et commandes |
-| `src/led/` | LED : `mod.rs` (réglages, **état voulu** = normal, niveau de l'écran, scène, jeu, raccourci ; onglet, CLI, Ctrl+K), `sdk.rs` (protocole OpenRGB : lecture des appareils, paquets de mode et de couleurs, faux serveur des tests), `fil.rs` (thread : connexion, reconnexion lente, tâche planifiée, état d'origine de chaque appareil), `lampes.rs` (éclairage dynamique de Windows) |
+| `src/led/` | LED : `waterforce.rs` (pompe AORUS WATERFORCE X, HID), `mod.rs` (réglages, **état voulu** = normal, niveau de l'écran, scène, jeu, raccourci ; onglet, CLI, Ctrl+K), `sdk.rs` (protocole OpenRGB : lecture des appareils, paquets de mode et de couleurs, faux serveur des tests), `fil.rs` (thread : connexion, reconnexion lente, tâche planifiée, état d'origine de chaque appareil), `lampes.rs` (éclairage dynamique de Windows) |
 
 Écran, son, micros, affichage et énergie sont derrière un trait avec une implémentation réelle (`Win`) et une factice (`Faux`) ; en mode test, ce sont les factices, et le HUD ne démarre pas (pas d'overlay ni d'ETW). Les LED n'ont pas de factice : en mode test, pas de connexion du tout, sauf à un faux serveur désigné par `CENTRE_OPENRGB=<port>` (les tests unitaires lancent le leur, `sdk::faux`).
 
@@ -97,7 +97,7 @@ Mesures (release, mode test invisible, 10/12/2026) :
 | Démarrage + 8 images + capture PNG (la fenêtre est utilisable avant) | 464 ms |
 | RAM privée / ensemble de travail (panneau ouvert) | 20,1 Mo / 35,6 Mo (v0.2.0, connecté au faux OpenRGB : 21,3 Mo privés, 11 threads) |
 | Temps CPU consommé en 20 s, panneau ouvert sur l'Accueil, mode test (sans HUD) | 0 ms (v0.2.0 : aussi avec le fil des LED connecté au faux serveur OpenRGB) |
-| Tests | 78, sur matériel factice et faux serveur OpenRGB (+ lectures seules : WASAPI, plans, modes d'affichage) ; `lecture_reelle` (ignoré par défaut) lit la liste du vrai OpenRGB sans rien écrire |
+| Tests | 80, sur matériel factice et faux serveur OpenRGB (+ lectures seules : WASAPI, plans, modes d'affichage) ; `lecture_reelle` (ignoré par défaut) lit la liste du vrai OpenRGB sans rien écrire |
 
 ## 7. Intégrations
 
@@ -126,7 +126,7 @@ Mesures (release, mode test invisible, 10/12/2026) :
 - Mode test : le HUD n'a pas de fenêtre, `basculer` y répond toujours « affiché ».
 - **LED non vérifiées sur le vrai matériel** en écriture (règle §0) : tout a été essayé sur un faux serveur. Seul essai réel (10/12/2026, lecture seule) : OpenRGB voit 4 barrettes Corsair Vengeance RGB Pro (SMBus i801 0x58 à 0x5B), la RTX 3070 Ti Zotac (NvAPI I2C 0x49) et la carte mère Z390 AORUS MASTER (USB IT8297 : en-têtes D_LED1 et D_LED2 à 0 LED tant que leur taille n'est pas réglée dans OpenRGB, « Resize »). Aucun clavier ni souris (VID 320F, 3554, 25A7) : ni OpenRGB 1.1, ni l'éclairage dynamique de Windows (0 appareil).
 - Service OpenRGB et tâche planifiée : le 10/12/2026 à 23:02 (2e invite UAC), le déclencheur « ouverture de session » de la tâche a été retiré : elle ne part plus qu'à la demande (le Centre, si le service est arrêté). Un seul OpenRGB tourne : le service.
-- **Watercooling : GIGABYTE AORUS WATERFORCE X** (1re génération), sur un en-tête USB interne (HID 1044:7A4D, nom trouvé dans `Device.ini` de GIGABYTE Control Center). OpenRGB 1.1 ne le gère pas (seul le WATERFORCE X II, contrôleur « Castor3 », a un détecteur) : ni le Centre ni OpenRGB ne peuvent l'allumer. Seul GIGABYTE Control Center le pilote (anneau RGB, écran LCD) ; s'en servir pour lui seul, en sachant qu'il embarque aussi RGB Fusion. Pilote maison essayé en lecture seule (v0.2.1) : interface HID à rapports de 256 octets sans rapport « feature », protocole dans une DLL native de GIGABYTE, donc rien n'a été écrit (détails hors dépôt : `egm/waterforce-constat.md`). Piste : capturer le trafic USB de GIGABYTE Control Center pendant un changement de couleur.
+- **Watercooling : GIGABYTE AORUS WATERFORCE X** (1re génération), sur un en-tête USB interne (HID 1044:7A4D). OpenRGB 1.1 ne le gère pas ; le Centre a son propre pilote (v0.3.0, `src/led/waterforce.rs`). Protocole relevé le 11/12/2026 par capture USB (USBPcap) de GIGABYTE Control Center : rapport 0x99 de 256 octets ; un changement de couleur = le seul paquet `99 CD rr gg bb`. Le Centre n'envoie que celui-là (jamais l'écran LCD `E0`/`E1`, le mode `C9` ni l'enregistrement `B6`). Les **ventilateurs du radiateur sont branchés sur la pompe** et suivent sa couleur ; la carte mère n'a reçu aucune commande pendant la capture (D_LED1 et D_LED2 remis à 0). Pas de modes matériels : un mode choisi devient la couleur. GIGABYTE Control Center ouvert en même temps se disputerait la pompe. Wireshark et USBPcap restent installés (désinstallables par winget).
 - iCUE (Corsair), SignalRGB et FireStorm (Zotac) restent installés et peuvent aussi écrire sur la RAM ou la carte graphique : s'ils tournent, les couleurs peuvent se battre.
 - Éclairage dynamique de Windows : Windows ne donne la main qu'à l'appli au premier plan, ou à celle choisie dans Paramètres > Personnalisation > Éclairage dynamique.
 - Après un plantage du Centre ou un arrêt de Windows, les LED restent dans leur dernier état ; elles suivent de nouveau le Centre au lancement suivant (l'état d'origine noté avant est perdu, il n'est qu'en mémoire).

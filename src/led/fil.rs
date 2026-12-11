@@ -69,6 +69,8 @@ pub struct Options {
     /// tâche planifiée à lancer si le serveur manque (`None` : jamais, essais)
     pub tache: Option<String>,
     pub lampes: bool,
+    /// pompe AORUS WATERFORCE X (pilote maison, HID)
+    pub pompe: bool,
     /// appelé quand l'état change (réveille l'interface)
     pub signal: fn(),
 }
@@ -153,17 +155,21 @@ struct Fil {
     /// essais toutes les 3 s jusqu'à cet instant (tâche lancée, service qui démarre)
     court: Option<Instant>,
     lampes: Lampes,
+    pompe: Option<super::waterforce::Pompe>,
     message: String,
 }
 
 impl Fil {
     fn new(o: Options, tx: Sender<Msg>, etat: Arc<Mutex<Etat>>) -> Fil {
-        Fil { lampes: Lampes::default(), o, tx, etat, cnx: None, generation: 0, voulu: Voulu::default(), origine: HashMap::new(), envoye: HashMap::new(), tache_lancee: None, court: None, message: String::new() }
+        Fil { lampes: Lampes::default(), pompe: None, o, tx, etat, cnx: None, generation: 0, voulu: Voulu::default(), origine: HashMap::new(), envoye: HashMap::new(), tache_lancee: None, court: None, message: String::new() }
     }
 
     fn boucle(mut self, rx: Receiver<Msg>) {
         if self.o.lampes {
             self.lampes = Lampes::ouvrir();
+        }
+        if self.o.pompe {
+            self.pompe = super::waterforce::Pompe::ouvrir();
         }
         loop {
             let m = if self.cnx.is_some() {
@@ -213,6 +219,9 @@ impl Fil {
                 Some(m @ (Msg::Relire | Msg::Essai)) => {
                     if self.o.lampes && matches!(m, Msg::Relire) {
                         self.lampes = Lampes::ouvrir();
+                    }
+                    if self.o.pompe && matches!(m, Msg::Relire) {
+                        self.pompe = super::waterforce::Pompe::ouvrir();
                     }
                     self.envoye.clear();
                     match self.cnx.as_mut() {
@@ -301,6 +310,10 @@ impl Fil {
 
     fn appliquer(&mut self) {
         self.lampes.appliquer(&self.voulu, &self.couverts());
+        // pompe débranchée ou refus : lâchée jusqu'au prochain « Relire »
+        if self.pompe.as_mut().is_some_and(|p| !p.appliquer(&self.voulu)) {
+            self.pompe = None;
+        }
         let Some(c) = self.cnx.as_mut() else { return };
         let mut erreur = None;
         for i in 0..c.appareils.len() {
@@ -368,6 +381,9 @@ impl Fil {
             e.appareils = c.appareils.iter().map(|a| Vue { cle: a.cle(), nom: a.nom.clone(), genre: a.genre, zones: a.zones.clone(), modes: a.modes.iter().map(|m| m.nom.clone()).collect(), actif: a.modes.get(a.actif.max(0) as usize).map(|m| m.nom.clone()).unwrap_or_default() }).collect();
         }
         e.appareils.extend(self.lampes.vues(&self.couverts()));
+        if self.pompe.is_some() {
+            e.appareils.push(super::waterforce::Pompe::vue());
+        }
         if let Ok(mut m) = self.etat.lock() {
             *m = e;
         }
@@ -476,7 +492,7 @@ mod tests {
     #[test]
     fn connexion_couleur_retour_et_reconnexion() {
         let (port, recus, servis, courant) = serveur(vec![ram(), clavier()]);
-        let mut l = Lien::demarrer(Options { port, tache: None, lampes: false, signal: rien });
+        let mut l = Lien::demarrer(Options { port, tache: None, lampes: false, pompe: false, signal: rien });
         let e = attendre(&l, |e| e.connecte && e.appareils.len() == 2);
         assert_eq!(e.appareils[0].modes, ["Direct", "Static", "Rainbow Wave", "Off"]);
         assert_eq!(e.appareils[0].actif, "Static");
@@ -533,7 +549,7 @@ mod tests {
     #[ignore = "lit le vrai serveur OpenRGB (lecture seule)"]
     fn lecture_reelle() {
         let (tx, _rx) = mpsc::channel();
-        let mut f = Fil::new(Options { port: 6742, tache: None, lampes: false, signal: rien }, tx, Default::default());
+        let mut f = Fil::new(Options { port: 6742, tache: None, lampes: false, pompe: false, signal: rien }, tx, Default::default());
         let c = f.ouvrir().expect("serveur OpenRGB");
         for a in &c.appareils {
             let modes: Vec<&str> = a.modes.iter().map(|m| m.nom.as_str()).collect();
@@ -556,9 +572,9 @@ mod tests {
     #[ignore = "écrit sur la carte mère (essai autorisé une fois)"]
     fn essai_dled() {
         let (tx, _rx) = mpsc::channel();
-        let mut f = Fil::new(Options { port: 6742, tache: None, lampes: false, signal: rien }, tx, Default::default());
+        let mut f = Fil::new(Options { port: 6742, tache: None, lampes: false, pompe: false, signal: rien }, tx, Default::default());
         let cle = f.ouvrir().ok().expect("serveur").appareils.iter().find(|a| a.zones.iter().any(|z| z.nom == "D_LED1")).expect("carte mère").cle();
-        let mut l = Lien::demarrer(Options { port: 6742, tache: None, lampes: false, signal: rien });
+        let mut l = Lien::demarrer(Options { port: 6742, tache: None, lampes: false, pompe: false, signal: rien });
         attendre(&l, |e| e.connecte);
         let tailles = ["D_LED1", "D_LED2"].map(|z| (cle.clone(), z.to_string(), 30)).to_vec();
         l.envoyer(Voulu { appareils: vec![(cle.clone(), Demande::Couleur([60, 40, 20]))], tailles, ..Default::default() });
@@ -581,7 +597,7 @@ mod tests {
             _ => panic!("CENTRE_ESSAI=ram|cm"),
         };
         let (tx, _rx) = mpsc::channel();
-        let mut f = Fil::new(Options { port: 6742, tache: None, lampes: false, signal: rien }, tx, Default::default());
+        let mut f = Fil::new(Options { port: 6742, tache: None, lampes: false, pompe: false, signal: rien }, tx, Default::default());
         let mut c = f.ouvrir().ok().expect("serveur");
         let cibles: Vec<usize> = (0..c.appareils.len()).filter(|&i| c.appareils[i].genre == genre).collect();
         let avant: Vec<Appareil> = cibles.iter().map(|&i| c.appareils[i].clone()).collect();
@@ -614,7 +630,7 @@ mod tests {
     #[test]
     fn serveur_absent_sans_tache() {
         let p = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mut l = Lien::demarrer(Options { port: p, tache: None, lampes: false, signal: rien });
+        let mut l = Lien::demarrer(Options { port: p, tache: None, lampes: false, pompe: false, signal: rien });
         let e = attendre(&l, |e| e.message.contains("indisponible"));
         assert!(!e.connecte);
         l.arreter();

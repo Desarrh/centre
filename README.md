@@ -14,7 +14,7 @@ Centre replaces three earlier apps and keeps their commands working:
 | **Gaming** | In-game overlay (FPS via ETW, no injection), game mode, per-game profiles | HUD |
 | **Display** | Resolution and refresh rate in one click, or per game | new |
 | **Power** | Power plan per game or scene, sleep timer (in N min, at a time, at the end of the video), keep-awake | new |
-| **LEDs** | Every RGB device OpenRGB sees (motherboard, RAM, GPU, ARGB strips, keyboards, mice) plus Windows Dynamic Lighting: one color, hardware modes, all off, per device; dim red in the evening and off at night with the screen levels | new |
+| **LEDs** | Every RGB device OpenRGB sees (motherboard, RAM, GPU, ARGB strips, keyboards, mice) plus Windows Dynamic Lighting and its own driver for the GIGABYTE AORUS WATERFORCE X liquid cooler: one color, hardware modes, all off, per device; dim red in the evening and off at night with the screen levels | new |
 
 **Scenes** apply several settings at once (Gaming, Movie, Bedtime, Work); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD, LEDs.
 

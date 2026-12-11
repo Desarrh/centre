@@ -6,6 +6,7 @@
 pub mod fil;
 pub mod lampes;
 pub mod sdk;
+pub mod waterforce;
 
 use fil::{Etat, Voulu};
 use sdk::Demande;
@@ -89,12 +90,14 @@ pub struct Reglages {
     pub windows: bool,
     /// nombre de LED des zones redimensionnables (en-têtes ARGB) : (appareil, zone, taille)
     pub tailles: Vec<(String, String, u32)>,
+    /// pompe AORUS WATERFORCE X (pilote maison) ; ses ventilateurs suivent sa couleur
+    pub pompe: bool,
 }
 
 impl Default for Reglages {
     fn default() -> Self {
         let e = |n: &str, a| (n.to_string(), a);
-        Reglages { normal: None, couleur: [0, 120, 255], appareils: vec![], ecran: vec![e("Jour", AvecEcran::Normal), e("Soir", AvecEcran::Tamise), e("Nuit", AvecEcran::Eteint), e("Grotte", AvecEcran::Eteint)], tamise: [60, 0, 0], port: 6742, tache: "Centre OpenRGB".into(), windows: true, tailles: vec![] }
+        Reglages { normal: None, couleur: [0, 120, 255], appareils: vec![], ecran: vec![e("Jour", AvecEcran::Normal), e("Soir", AvecEcran::Tamise), e("Nuit", AvecEcran::Eteint), e("Grotte", AvecEcran::Eteint)], tamise: [60, 0, 0], port: 6742, tache: "Centre OpenRGB".into(), windows: true, tailles: vec![], pompe: true }
     }
 }
 
@@ -120,7 +123,7 @@ impl Module {
         let r: Reglages = crate::stockage::charger("led");
         // règle n° 0 : en essai, jamais le vrai serveur (seulement un faux, par `CENTRE_OPENRGB`)
         let port = if test { std::env::var("CENTRE_OPENRGB").ok().and_then(|p| p.parse().ok()) } else { Some(r.port) };
-        let lien = port.map(|port| fil::Lien::demarrer(fil::Options { port, tache: (!test).then(|| r.tache.clone()), lampes: r.windows && !test, signal: reveil }));
+        let lien = port.map(|port| fil::Lien::demarrer(fil::Options { port, tache: (!test).then(|| r.tache.clone()), lampes: r.windows && !test, pompe: r.pompe && !test, signal: reveil }));
         Module { r, sale: false, force: None, scene: None, jeu: None, niveau: None, envoye: None, lien }
     }
 
@@ -454,6 +457,9 @@ impl Module {
         ui.add_space(12.0);
         socle::ui::section_header(ui, pal, tr!("MOTEUR"));
         if ui.checkbox(&mut self.r.windows, tr!("Éclairage dynamique de Windows (claviers et souris qu'OpenRGB ne voit pas)")).on_hover_text(tr!("Windows ne donne la main qu'à l'appli au premier plan, ou à celle choisie dans Paramètres > Personnalisation > Éclairage dynamique. Pris en compte au prochain lancement.")).changed() {
+            sale = true;
+        }
+        if ui.checkbox(&mut self.r.pompe, tr!("Watercooling AORUS WATERFORCE X (pilote du Centre ; ses ventilateurs suivent la pompe)")).on_hover_text(tr!("Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement.")).changed() {
             sale = true;
         }
         ui.label(muet(tr!("OpenRGB : serveur SDK 127.0.0.1:{p}, lancé si besoin par la tâche « {t} ».", p = self.r.port, t = self.r.tache)));

@@ -112,8 +112,9 @@ impl Runner {
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
         let mut raw = gfx.egui.take_egui_input(&gfx.window);
         socle::testmode::prepare_input(&mut raw);
-        let out = self.ctx.run_ui(raw, |ui| app.frame(ui));
+        let mut out = self.ctx.run_ui(raw, |ui| app.frame(ui));
         gfx.egui.handle_platform_output(&gfx.window, out.platform_output);
+        app.hab.contour_texte(&self.ctx, &mut out.shapes);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         // textures pas encore envoyées (surface indisponible à l'image d'avant) : on les garde
         let mut delta = self.textures.take().unwrap_or_default();
@@ -140,7 +141,7 @@ impl Runner {
         // (`CENTRE_CAPTURE_FOND` : attendre d'abord le fond d'image, 5 s au plus)
         if socle::testmode::enabled() {
             if let Some(f) = std::env::var_os("CENTRE_CAPTURE") {
-                let attendre = std::env::var_os("CENTRE_CAPTURE_FOND").is_some() && self.app.as_ref().is_some_and(|a| a.hab.avec_image() && a.hab.calques().is_none() && a.hab.erreur().is_none()) && self.attente < 1000;
+                let attendre = std::env::var_os("CENTRE_CAPTURE_FOND").is_some() && self.app.as_ref().is_some_and(|a| !a.hab.fond_actif().source.est_uni() && a.hab.calques().is_none() && a.hab.erreur().is_none()) && self.attente < 1000;
                 if attendre {
                     self.attente += 1;
                     self.frames = 0;

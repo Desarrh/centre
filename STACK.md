@@ -1,6 +1,6 @@
 # Centre — stack technique
 
-Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.4.0. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
+Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichage, énergie, LED. Un seul exe en fond, une seule icône dans la zone de notification, un grand panneau à onglets. Version 0.5.0. Dépôt public : https://github.com/Desarrh/centre. Licence GPL-3.0-or-later. Présentation publique (anglais) : [README.md](README.md).
 
 ## 1. But et direction
 
@@ -17,7 +17,7 @@ Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichag
 |---|---|
 | Langage | Rust 2024 |
 | UI | egui 0.37 + winit 0.30, rendu CPU (`softbuffer` + `hdrshot-egui-backend`), comme les autres apps |
-| Socle | `socle` v0.1.7, features `ui`, `settings`, `crash`, `instance`, `update`, `testmode` ; `i18n` (`tr!`) toujours compilé |
+| Socle | `socle` v0.2.0, features `ui`, `settings`, `crash`, `instance`, `update`, `testmode`, `habillage` (fond d'image, verre, accent tiré de l'image) ; `i18n` (`tr!`) toujours compilé |
 | Win32 | `windows-sys` 0.61 (GDI, DDC/CI `dxva2`, rampe gamma, loupe, `ChangeDisplaySettingsExW`, `powrprof`, ETW, ICMP, PDH, registre, entrée brute) |
 | COM / WinRT | `windows` 0.62 : WASAPI (sessions, `IAudioEndpointVolume` sortie et micros, `IMMNotificationClient`), `IPolicyConfig` (sortie par défaut, non documentée), SMTC (`GlobalSystemMediaTransportControlsSessionManager`), éclairage dynamique (`Windows.Devices.Lights.LampArray`) |
 | LED | client maison du **serveur SDK d'OpenRGB** (TCP 127.0.0.1:6742, protocole 3, ~300 lignes, sans dépendance) ; OpenRGB 1.1 + PawnIO 2.2.0 installés à part (admin), voir §7 |
@@ -25,7 +25,7 @@ Les réglages du PC en une seule appli : écran, son, micro, jeu (HUD), affichag
 | Langues | Français (source) et anglais écrit à la main : `lang/en.txt` + une table par module (`en-micro`, `en-affichage`, `en-energie`, `en-hud`, `en-led`) |
 | Relais | `relais/{penombre,mixeur,hud}` : trois mini-crates (~290 Ko en debug) qui partagent `relais/commun.rs` et gardent le marqueur CLI de l'ancienne appli (`PenombreCli`, `MixeurCli`, `HudCli`) |
 
-Commandes : `cargo build --release` et `cargo test` couvrent Centre et les trois relais (`default-members`) ; tests 3 fois de suite avant une release. Le dépôt utilise le tag `socle` v0.1.8 ; `.cargo/config.toml` (non versionné) le remplace par `../socle` en développement : vérifier que `../socle` est au tag avant une release.
+Commandes : `cargo build --release` et `cargo test` couvrent Centre et les trois relais (`default-members`) ; tests 3 fois de suite avant une release. Le dépôt utilise le tag `socle` v0.2.0 ; `.cargo/config.toml` (non versionné) le remplace par `../socle` en développement : vérifier que `../socle` est au tag avant une release.
 
 Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Centre + relais), chacun avec son digest SHA-256 (GitHub). Installation : `dist\Centre.exe`, relais copiés à la place de `<Dev>\penombre\dist\Penombre.exe`, `<Dev>\mixeur\dist\Mixeur.exe`, `<Dev>\hud\dist\Hud.exe` (anciens exe gardés à côté, `*.ancien-<heure>.exe`).
 
@@ -34,6 +34,7 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 | Fichier | Rôle |
 |---|---|
 | `src/main.rs` | Boucle winit, rendu CPU, fenêtre centrée 1200 × 760 cachée à la perte du focus, ligne de commande avant toute fenêtre, instance unique, relance détachée |
+| `src/dessin.rs` | Habillage : verre (2 surfaces), sections à filets, curseur et interrupteur plats |
 | `src/app.rs` | Le panneau (colonne d'onglets + contenu), palette Ctrl+K, aide F1, thème, langue, mise à jour ; liens entre modules : raccourcis, menu de l'icône, **scènes**, **fiches par jeu**, **urgence globale** |
 | `src/tray.rs` | Thread de la zone de notification : icône, menu (fourni par `app`), molette sur l'icône, raccourcis globaux (liste réglable), touche « parler » (entrée brute), premier plan (`SetWinEventHook`), `WM_DISPLAYCHANGE`, fin de processus, toast GDI, clé `Run` |
 | `src/cli.rs` | Commandes du Centre et des anciennes applis (`--de penombre`, `--de mixeur`, `--de hud`) |
@@ -63,7 +64,13 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 
 ## 4. Direction artistique
 
-`socle::theme` (crème / bleu nuit, suit Windows par défaut, bascule soleil/lune). Fenêtre sans bordure 1200 × 760 au centre de l'écran principal ; colonne d'onglets de 210 px (fond `side`, onglet actif `soft` + accent, icônes du socle ; le micro est dessiné dans l'app, absent du socle) ; titre 22, contenu dans une zone défilante. Accueil : boutons de scènes (accent quand active) et cartes 2 colonnes (arrondi 12). Toast GDI bleu nuit près de l'horloge ; voyant du micro rouge `#E53B3B`. Logo : carré bleu nuit, trois curseurs ambré, bleu, vert (`assets/make_icon.py`).
+Habillage du socle v0.2.0 (v0.5.0 du Centre), identité `identite::CENTRE` : fond Windows Spotlight par défaut (réglable : image, dossier, fond d'écran Windows, uni ; glisser une image sur la fenêtre), accent tiré de l'image (un seul accent + neutres), titres en Segoe UI Black (famille `display`, aussi pour les titres de section et les valeurs clés, au lieu de charger Segoe UI Bold).
+
+- **Sobre, par choix de l'utilisateur** (11/12/2026) : pas de halos ni d'ombres colorées, pas de dégradés, pas de tuiles « bento » identiques, pas de texte de remplissage. Du verre sur deux surfaces seulement : la **colonne d'onglets** (gauche, 206 px, logo, 9 onglets avec Ctrl+1…9, onglet actif en aplat d'accent) et le **panneau de contenu** ; dedans, des sections en aplat séparées par des filets fins (`dessin::section`).
+- **En-tête** de chaque onglet : titre (Black 26) et l'état réel en une ligne (résumé du module).
+- **Accueil** par importance : Écran (niveaux, curseur unique) et Son (volume général, sorties) en haut et en grand ; puis scènes et bascules (micro coupé, mode jeu, HUD, anti-veille, avec leur raccourci) ; puis Énergie, LED (couleurs d'un clic, tout éteindre), Affichage et jeu en cours, en colonnes plus étroites. Un titre de section ouvre son onglet.
+- Contrôles : curseur plat (rail 6 px, bouton blanc), interrupteur plat ; micro coupé en rouge `#E53B3B` (sens d'état, comme le voyant GDI). Animations : survols de 150 ms seulement.
+- Maquettes de départ (bento et cockpit) : `C:\Dev\maquettes\centre\` ; rendu final : `final.png`. Toast GDI bleu nuit près de l'horloge ; logo : carré bleu nuit, trois curseurs ambré, bleu, vert (`assets/make_icon.py`).
 
 ## 5. Conventions
 
@@ -73,7 +80,7 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 - Instance unique `Centre`, `crash.log`, mise à jour `Desarrh/centre` (asset `windows-x64.zip`), recherchée au plus une fois par 24 h à l'ouverture du panneau.
 - Relais : cherchent `<Dev>\centre\dist\Centre.exe` à côté des anciennes applis, ou `CENTRE_EXE` (essais). Vigie : `<Dev>\vigie\dist\Vigie.exe`, appelée seulement si le fichier existe.
 - Démarrage avec Windows : `HKCU\…\Run\Centre = "<exe>" --demarrage` ; les valeurs `Penombre`, `Mixeur` et `HUD` sont retirées.
-- Mode test (`SOCLE_TEST=1`) : écran, audio, micros, affichage et énergie factices ; ni icône, ni raccourci, ni overlay, ni voyant ; fenêtre invisible. `CENTRE_CAPTURE=x.png` capture puis quitte, `CENTRE_ONGLET=<onglet>` choisit l'onglet. Les tests unitaires écrivent dans un dossier temporaire (jamais `%APPDATA%`).
+- Mode test (`SOCLE_TEST=1`) : écran, audio, micros, affichage et énergie factices ; ni icône, ni raccourci, ni overlay, ni voyant ; fenêtre invisible ; réglages dans `%TEMP%\CentreTest` sans `CENTRE_DIR` (v0.5.0 : jamais `%APPDATA%\Centre`), fonds dans `%LOCALAPPDATA%\CentreTest\fonds`. `CENTRE_CAPTURE=x.png` capture puis quitte (`CENTRE_CAPTURE_FOND=1` : attend le fond d'image), `CENTRE_ONGLET=<onglet>` choisit l'onglet. Réglages d'apparence : champ `apparence` de `centre.json`. Les tests unitaires écrivent dans un dossier temporaire (jamais `%APPDATA%`).
 - Langue : celle de Windows par défaut (réglage dans l'onglet Réglages ou Ctrl+K).
 - OpenRGB : le Centre ne lance jamais OpenRGB s'il trouve le serveur. Si rien n'écoute sur le port : service « OpenRGB » qui démarre → essais toutes les 3 s ; service qui tourne, ou `OpenRGB.exe` déjà lancé → rien (essai dans 60 s) ; sinon il lance la tâche `Centre OpenRGB` (`schtasks /run`, au plus une fois par 10 min) puis réessaie toutes les 3 s pendant 90 s. Un serveur qui répond mal ne déclenche pas la tâche. Sans serveur, le fil dort entre deux essais (60 s) ; la liste des lampes de Windows n'est relue qu'au bouton « Relire ». Seules les demandes qui changent sont écrites ; à la fermeture, le Centre attend qu'OpenRGB les ait traitées (au plus ~1 s par appareil).
 
@@ -93,6 +100,8 @@ Release : `Centre.exe` en asset direct et `centre-<version>-windows-x64.zip` (Ce
 - **Je reviens** (onglet Énergie) : absent au verrouillage, ou après 2 min sans clavier ni souris (jamais avec une fenêtre plein écran au premier plan) : médias en pause, LED tamisées (jamais rallumées si l'écran les veut éteintes), micro coupé, écran éteint après 5 min. Retour (déverrouillage ou activité) : tout reprend ; la lecture ne repart que si le Centre l'avait mise en pause.
 - **Calcul d'IA** : scène IA à la main (Ctrl+Alt+I, Ctrl+K, `--scene ia`) ou automatique quand l'utilisateur est absent et que les programmes listés (python, ollama, LM Studio, koboldcpp…) chargent le GPU au-delà du seuil (40 %). Programmes d'IA en priorité « au-dessus de la normale », applis maison listées en « basse », rétablies à la fin ; rien n'est jamais tué. Fin du calcul (trois mesures basses de suite, ~45 s) : message avec la durée, redit au retour. Au retour de l'utilisateur, la scène IA s'arrête.
 - **Rituel du soir** : à l'heure du coucher (semaine : 23:30, vendredi et samedi : 00:30 ; réveils 7:30 et 9:30), rappel près de l'horloge « Il est 23:40 — 7 h 50 de sommeil avant le réveil », toutes les 10 min puis toutes les 5 min après 30 min ; l'écran baisse de 5 points à chaque rappel ; « Encore 10 min » deux fois, puis le rappel ne se ferme plus que par le rituel. Jeu ou vidéo en plein écran : le rappel passe dans le HUD (60 s). Bouton (onglet Énergie, Ctrl+K), `--rituel` (Stream Deck) : scène Dodo. Pas de rappel pendant une absence. Tâches (mode Dodo) peut appeler `Centre.exe --rituel` au lieu de `Penombre.exe --niveau nuit` : à faire côté Tâches.
+
+Mesures v0.5.0 (habillage), même méthode avant / après (release, mode test invisible, réglages de test, 3 essais, médiane, machine chargée par d'autres builds) : démarrage + 8 images + capture **~140-170 ms → ~160-200 ms** ; CPU au repos sur 20 s **0 ms → 0 ms** (un essai à 16 ms des deux côtés, grain de l'horloge) ; RAM privée **20,7 → 22,9 Mo** (fond et verre en cache mémoire) ; exe **7,75 → 10,1 Mo** (décodage d'images de la feature `habillage`). Fond prêt ~250-350 ms après le lancement quand il est en cache.
 
 Mesures (release, mode test invisible, 10/12/2026) :
 

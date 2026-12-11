@@ -439,14 +439,14 @@ impl Module {
         ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
         let largeur = ui.available_width().min(720.0);
 
+        crate::dessin::section(ui, |ui| {
         let (texte, fond) = if self.coupe { (tr!("Rétablir le micro"), Color32::from_rgb(0xE5, 0x3B, 0x3B)) } else { (tr!("Couper le micro"), pal.soft) };
         let couleur = if self.coupe { Color32::WHITE } else { pal.text };
         if ui.add_sized([largeur, 56.0], Button::new(RichText::new(texte).size(18.0).color(couleur)).fill(fond)).clicked() {
             let t = self.basculer();
             avis::info(t);
         }
-        ui.add_space(12.0);
-
+        ui.add_space(4.0);
         socle::ui::section_header(ui, pal, tr!("MICROS"));
         for m in &self.liste {
             ui.horizontal(|ui| {
@@ -461,11 +461,11 @@ impl Module {
         if self.liste.is_empty() {
             ui.label(RichText::new(tr!("Aucun micro actif")).color(pal.muted));
         }
-        ui.add_space(16.0);
-
+        });
+        let mut change = false;
+        crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("VOYANT"));
         ui.label(RichText::new(tr!("Un badge rouge reste affiché dans un coin de l'écran tant que le micro est coupé.")).size(12.0).color(pal.muted));
-        let mut change = false;
         let mut v = usize::from(!self.r.voyant);
         if socle::ui::segmented(ui, pal, &mut v, &[(None, tr!("Affiché")), (None, tr!("Masqué"))]) {
             self.r.voyant = v == 0;
@@ -476,8 +476,8 @@ impl Module {
             self.r.coin = c as u32;
             change = true;
         }
-        ui.add_space(16.0);
-
+        });
+        crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("MAINTENIR POUR PARLER"));
         ui.label(RichText::new(tr!("Quand le micro est coupé, il est rétabli tant que tu tiens cette touche (ex. Souris5, F13, VerrMaj). Laisse vide pour désactiver.")).size(12.0).color(pal.muted));
         ui.horizontal(|ui| {
@@ -492,6 +492,7 @@ impl Module {
             if !self.r.touche_parler.trim().is_empty() && self.touche_parler() == 0 {
                 ui.label(RichText::new(tr!("Touche inconnue")).color(pal.del));
             }
+        });
         });
         if change {
             self.sale = true;

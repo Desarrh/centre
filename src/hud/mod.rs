@@ -51,6 +51,10 @@ impl Module {
         overlay::forcer(v);
     }
 
+    pub fn affiche(&self) -> bool {
+        overlay::visible()
+    }
+
     pub fn resume(&self) -> String {
         let base = match overlay::mode() {
             2 => return tr!("HUD masqué").to_string(),
@@ -100,9 +104,11 @@ impl Module {
             r.taille = TAILLES[t];
             s = true;
         }
-        s |= ui
-            .add(egui::Slider::new(&mut r.opacite, 0.2..=1.0).text(tr!("Opacité")).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)))
-            .changed();
+        ui.horizontal(|ui| {
+            ui.label(tr!("Opacité"));
+            s |= crate::dessin::curseur(ui, &mut r.opacite, 0.2..=1.0, 240.0).changed();
+            ui.label(RichText::new(format!("{:.0} %", r.opacite * 100.0)).color(pal.muted));
+        });
 
         ui.add_space(4.0);
         let e = &mut r.elements;

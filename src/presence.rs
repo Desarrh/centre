@@ -359,7 +359,7 @@ impl Module {
         let muet = |t: &str| egui::RichText::new(t).size(12.0).color(pal.muted);
         // texte en cours gardé à part : la liste n'est relue qu'à la sortie du champ
         let liste = |ui: &mut egui::Ui, v: &mut Vec<String>, id: &str| -> bool {
-            let cle = egui::Id::new(("presence-liste", id));
+            let cle = egui::Id::unique(("presence-liste", id));
             let mut t = ui.data_mut(|d| d.get_temp::<String>(cle)).unwrap_or_else(|| v.join(", "));
             let rep = ui.add(egui::TextEdit::singleline(&mut t).desired_width(420.0).id_salt(id));
             if rep.lost_focus() {
@@ -372,6 +372,7 @@ impl Module {
             }
             false
         };
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("JE REVIENS"));
         sale |= ui.checkbox(&mut r.absent, tr!("Quand je quitte le PC (verrouillage ou inactivité), mettre en pause et baisser")).changed();
         ui.horizontal(|ui| {
@@ -386,7 +387,7 @@ impl Module {
             sale |= ui.checkbox(&mut r.absent_micro, tr!("Micro coupé")).changed();
         });
         ui.label(muet(tr!("Jamais pendant un jeu ou une vidéo en plein écran. Au retour, tout reprend ; la lecture ne repart que si le Centre l'avait mise en pause.")));
-        ui.add_space(10.0);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("CALCUL D'IA"));
         sale |= ui.checkbox(&mut r.ia_auto, tr!("Scène IA automatique quand je suis absent et qu'une IA charge le GPU")).changed();
         ui.horizontal(|ui| {
@@ -398,7 +399,7 @@ impl Module {
         ui.label(muet(tr!("Applis passées en priorité basse pendant le calcul :")));
         sale |= liste(ui, &mut r.ia_basses, "ia-basses");
         ui.label(muet(tr!("Limites de puissance et fréquences du GPU : jamais touchées.")));
-        ui.add_space(10.0);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("RITUEL DU SOIR"));
         sale |= ui.checkbox(&mut r.soir, tr!("Me rappeler l'heure à partir de l'heure du coucher")).changed();
         egui::Grid::new("soir").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {

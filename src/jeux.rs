@@ -156,6 +156,12 @@ impl Module {
         Some(f)
     }
 
+    /// Fiche d'un exe, s'il en a une.
+    pub fn fiche(&self, exe: &str) -> Option<&Fiche> {
+        let k = cle(exe);
+        self.r.fiches.iter().find(|f| f.exe == k)
+    }
+
     /// LED de la fiche d'un exe (au premier plan).
     pub fn led(&self, exe: &str) -> Option<crate::led::Effet> {
         let k = cle(exe);

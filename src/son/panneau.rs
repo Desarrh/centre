@@ -121,6 +121,16 @@ impl Module {
         if self.general.1 { format!("{s} · {v} ({})", tr!("muet")) } else { format!("{s} · {v}") }
     }
 
+    /// Volume général (0 → 1) et sourdine, tels que lus à la dernière relecture.
+    pub fn general(&self) -> (f32, bool) {
+        self.general
+    }
+
+    /// Volume général réglé ailleurs que dans l'onglet (grand curseur de l'accueil).
+    pub fn regler_general(&mut self, v: f32) {
+        self.appliquer(Action::General(v));
+    }
+
     pub fn on_show(&mut self) {
         self.rafraichir();
     }
@@ -241,6 +251,8 @@ impl Module {
     fn dessiner(&mut self, ui: &mut Ui, pal: &Colors, ctx: &egui::Context, act: &mut Vec<Action>) {
         let largeur = ui.available_width().min(720.0);
         ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+        let lg = largeur;
+        crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("SORTIE"));
         for s in &self.sorties {
             let r = ui.add_sized([largeur, 30.0], egui::Button::selectable(s.defaut, nom_court(&s.nom)).right_text(""));
@@ -253,7 +265,6 @@ impl Module {
         }
         ui.add_space(8.0);
         let (g, gm) = self.general;
-        let lg = largeur;
         let r = ligne(ui, pal, lg, None, Icon::Volume, tr!("Général"), g, gm, self.cretes.0, &mut self.molette);
         if let Some(v) = r.0 {
             act.push(Action::General(v));
@@ -261,7 +272,8 @@ impl Module {
         if r.1 {
             act.push(Action::GeneralMuet(!gm));
         }
-        ui.add_space(8.0);
+        });
+        crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("APPLICATIONS"));
         if self.sessions.is_empty() {
             ui.label(egui::RichText::new(tr!("Aucune app ne joue de son")).color(pal.muted));
@@ -283,7 +295,8 @@ impl Module {
         if let Some(a) = &self.moteur.actif {
             ui.label(egui::RichText::new(tr!("Profil : {nom}", nom = a.nom)).color(pal.live).size(12.5));
         }
-        ui.add_space(16.0);
+        });
+        crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("BASCULE AUTOMATIQUE"));
         ui.label(egui::RichText::new(tr!("Quand la sortie prioritaire (ex. casque) est branchée, le son passe dessus ; débranchée, il revient sur la sortie de repli.")).size(12.0).color(pal.muted));
         let noms: Vec<String> = self.sorties.iter().map(|s| nom_court(&s.nom).to_string()).collect();
@@ -303,6 +316,7 @@ impl Module {
         if change {
             act.push(Action::Bascule);
         }
+        });
     }
 
     fn appliquer(&mut self, a: Action) {
@@ -357,18 +371,17 @@ fn ligne(ui: &mut Ui, pal: &Colors, largeur: f32, tex: Option<&TextureHandle>, i
             ui.add(egui::Label::new(egui::RichText::new(nom).color(couleur)).truncate()).on_hover_text(nom);
         });
         let mut p = vol * 100.0;
-        ui.spacing_mut().slider_width = curseur;
-        let s = ui.add(egui::Slider::new(&mut p, 0.0..=100.0).show_value(false));
+        let s = crate::dessin::curseur(ui, &mut p, 0.0..=100.0, curseur);
         if s.changed() {
             out.0 = Some(p / 100.0);
         }
         // vumètre fin sous le curseur
         let b = s.rect;
-        let barre = Rect::from_min_size(egui::pos2(b.left(), b.bottom() + 1.0), vec2(b.width(), 3.0));
+        let barre = Rect::from_min_size(egui::pos2(b.left() + 10.0, b.center().y + 7.0), vec2(b.width() - 20.0, 3.0));
         ui.painter().rect_filled(barre, CornerRadius::same(1), pal.soft);
         let c = if muet { 0.0 } else { crete.clamp(0.0, 1.0) };
         if c > 0.005 {
-            let plein = Rect::from_min_size(barre.min, vec2(b.width() * c, 3.0));
+            let plein = Rect::from_min_size(barre.min, vec2(barre.width() * c, 3.0));
             ui.painter().rect_filled(plein, CornerRadius::same(1), if c > 0.95 { pal.live } else { pal.accent });
         }
         ui.add_sized([38.0, 24.0], egui::Label::new(egui::RichText::new(arrondi_pct(vol)).color(pal.muted).size(12.5)));

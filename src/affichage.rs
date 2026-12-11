@@ -296,6 +296,7 @@ impl Module {
         let actuel = self.ecran.actuel();
         let mut act = vec![];
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("MODE ACTUEL"));
         match actuel {
             Some(m) => ui.label(RichText::new(joli(m)).size(28.0).color(pal.text)),
@@ -306,6 +307,7 @@ impl Module {
         }
         ui.add_space(12.0);
 
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("FAVORIS"));
         if self.r.favoris.is_empty() {
             ui.label(RichText::new(tr!("Aucun favori : ajoute le mode actuel pour y passer en un clic.")).color(pal.muted));
@@ -326,6 +328,7 @@ impl Module {
         }
         ui.add_space(12.0);
 
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("TOUS LES MODES"));
         let mut i = 0;
         while i < self.modes.len() {

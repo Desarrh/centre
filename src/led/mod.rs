@@ -212,6 +212,12 @@ impl Module {
         self.sale = true;
     }
 
+    /// Une couleur sur tout (barre de teinte de l'accueil), comme « Cette couleur partout ».
+    pub fn couleur_partout(&mut self, c: [u8; 3]) -> String {
+        self.normal(Some(Effet::Couleur(c)));
+        tr!("LED : {e}", e = Effet::Couleur(c).texte())
+    }
+
     /// Ctrl+Alt+Pause : l'état normal, quoi qu'en disent l'écran ou la scène.
     pub fn urgence(&mut self) {
         self.scene = None;
@@ -330,6 +336,7 @@ impl Module {
         let mut sale = false;
         let mut normal = None;
         let muet = |t: String| egui::RichText::new(t).size(12.5).color(pal.muted);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("TOUT"));
         ui.horizontal(|ui| {
             let n = etat.appareils.len();
@@ -372,7 +379,7 @@ impl Module {
                 }
             });
         }
-        ui.add_space(12.0);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("APPAREILS"));
         for a in &etat.appareils {
             let i = self.r.appareils.iter().position(|(k, _)| *k == a.cle);
@@ -437,7 +444,7 @@ impl Module {
                 });
             });
         }
-        ui.add_space(12.0);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("AVEC L'ÉCRAN"));
         ui.label(muet(tr!("Ce que deviennent les LED à chaque niveau de l'écran (au niveau suivant, le raccourci est oublié).").into()));
         egui::Grid::new("led-ecran").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
@@ -459,7 +466,7 @@ impl Module {
             sale |= egui::color_picker::color_edit_button_srgb(ui, &mut self.r.tamise).changed();
             ui.end_row();
         });
-        ui.add_space(12.0);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("MOTEUR"));
         if ui.checkbox(&mut self.r.windows, tr!("Éclairage dynamique de Windows (claviers et souris qu'OpenRGB ne voit pas)")).on_hover_text(tr!("Windows ne donne la main qu'à l'appli au premier plan, ou à celle choisie dans Paramètres > Personnalisation > Éclairage dynamique. Pris en compte au prochain lancement.")).changed() {
             sale = true;

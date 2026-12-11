@@ -391,8 +391,19 @@ impl Module {
 
     // --- ensemble -----------------------------------------------------------------------------
 
+    pub fn anti_veille_active(&self) -> bool {
+        !matches!(self.cafe, Cafe::Non)
+    }
+
     pub fn resume(&self) -> String {
         let mut v: Vec<String> = self.plan_actif().into_iter().collect();
+        v.extend(self.veille());
+        v.join(" · ")
+    }
+
+    /// Minuterie et anti-veille en cours (sans le plan).
+    pub fn veille(&self) -> Vec<String> {
+        let mut v = vec![];
         match &self.min {
             Minuterie::Aucune => {}
             Minuterie::Heure { quand, .. } => v.push(tr!("veille à {t}", t = quand)),
@@ -401,7 +412,7 @@ impl Module {
         if !matches!(self.cafe, Cafe::Non) {
             v.push(tr!("anti-veille").to_string());
         }
-        v.join(" · ")
+        v
     }
 
     /// Tout à la normale : plan d'avant, minuterie annulée, anti-veille arrêtée.
@@ -466,6 +477,7 @@ impl Module {
         let mut act = vec![];
         let (plans, actif) = self.lire();
 
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("PLAN D'ALIMENTATION"));
         for (g, n) in &plans {
             if ui.add_sized([l, 30.0], Button::selectable(actif.as_deref() == Some(g), n)).clicked() && actif.as_deref() != Some(g) {
@@ -479,7 +491,7 @@ impl Module {
             act.push(Action::Retablir);
         }
 
-        ui.add_space(16.0);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("MISE EN VEILLE"));
         ui.horizontal(|ui| {
             for m in [30, 60, 90] {
@@ -514,7 +526,7 @@ impl Module {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
 
-        ui.add_space(16.0);
+        crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("ANTI-VEILLE"));
         ui.label(RichText::new(tr!("Empêche Windows de se mettre en veille.")).size(12.0).color(pal.muted));
         ui.horizontal(|ui| {

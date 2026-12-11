@@ -6,6 +6,7 @@ mod affichage;
 mod app;
 mod avis;
 mod cli;
+mod dessin;
 mod ecran;
 mod energie;
 mod hud;
@@ -85,6 +86,8 @@ struct Runner {
     /// fermée par perte du focus (le clic sur l'icône qui suit ne doit pas la rouvrir)
     cachee_a: Option<Instant>,
     frames: u32,
+    /// images passées à attendre le fond avant une capture d'essai
+    attente: u32,
     textures: Option<egui::TexturesDelta>,
     /// arguments du lancement (commande à appliquer une fois prêt)
     args: Vec<String>,
@@ -123,7 +126,8 @@ impl Runner {
             self.textures = Some(delta);
             return;
         };
-        buf.fill(app.pal.clear_u32());
+        // fond d'image et verre (ou couleur unie), puis egui dessine par-dessus
+        app.hab.composer(&self.ctx, &mut buf, w.get() as usize, h.get() as usize);
         {
             let px: &mut [[u8; 4]] = bytemuck::cast_slice_mut(&mut buf[..]);
             let mut target = BufferMutRef::new(px, w.get() as usize, h.get() as usize);
@@ -133,9 +137,15 @@ impl Runner {
         let _ = buf.present();
         self.frames += 1;
         // essais : `CENTRE_CAPTURE=fichier.png` avec le mode test → capture PrintWindow puis sortie
+        // (`CENTRE_CAPTURE_FOND` : attendre d'abord le fond d'image, 5 s au plus)
         if socle::testmode::enabled() {
             if let Some(f) = std::env::var_os("CENTRE_CAPTURE") {
-                if self.frames == 8 {
+                let attendre = std::env::var_os("CENTRE_CAPTURE_FOND").is_some() && self.app.as_ref().is_some_and(|a| a.hab.avec_image() && a.hab.calques().is_none() && a.hab.erreur().is_none()) && self.attente < 1000;
+                if attendre {
+                    self.attente += 1;
+                    self.frames = 0;
+                    std::thread::sleep(Duration::from_millis(5));
+                } else if self.frames >= 8 {
                     if let Some(g) = &self.gfx {
                         if let Some((w, h, px)) = socle::testmode::capture(hwnd_of(&g.window)) {
                             let _ = image::save_buffer(&f, &px, w, h, image::ColorType::Rgba8);
@@ -577,7 +587,7 @@ fn main() {
     ctx.set_request_repaint_callback(move |info| {
         let _ = p2.send_event(UserEvent::RepaintAt(Instant::now() + info.delay));
     });
-    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, start_hidden, cachee_a: None, frames: 0, textures: None, args };
+    let mut runner = Runner { ctx, gfx: None, app: None, next_repaint: None, start_hidden, cachee_a: None, frames: 0, attente: 0, textures: None, args };
     let _ = event_loop.run_app(&mut runner);
 }
 

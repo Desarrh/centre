@@ -215,6 +215,17 @@ impl Module {
         self.calcul().0
     }
 
+    /// Position du curseur unique (3 à 200 : luminosité puis rétroéclairage).
+    pub fn position(&mut self) -> u8 {
+        self.base().position(self.orig)
+    }
+
+    /// Curseur unique déplacé ailleurs que dans l'onglet (grand curseur de l'accueil).
+    pub fn regler_position(&mut self, p: u8) {
+        let b = self.base();
+        self.choisir(b.avec_position(p.max(3), self.orig));
+    }
+
     /// Indice du niveau actuel, s'il correspond exactement à un niveau.
     pub fn niveau_actuel(&mut self) -> Option<usize> {
         let b = self.base();
@@ -406,9 +417,8 @@ impl Module {
 
     pub fn ui(&mut self, ui: &mut Ui, pal: &Colors) {
         let mut act = vec![];
-        self.dessiner(ui, pal, &mut act);
-        ui.add_space(16.0);
-        self.dessiner_reglages(ui, pal, &mut act);
+        crate::dessin::section(ui, |ui| self.dessiner(ui, pal, &mut act));
+        crate::dessin::section(ui, |ui| self.dessiner_reglages(ui, pal, &mut act));
         for a in act {
             self.agir(a);
         }
@@ -463,9 +473,7 @@ impl Module {
         }
         // curseur unique
         let mut p = base.position(self.orig) as f32;
-        ui.spacing_mut().slider_width = largeur;
-        let r = ui.add(egui::Slider::new(&mut p, 3.0..=200.0).show_value(false));
-        ui.spacing_mut().slider_width = 160.0;
+        let r = crate::dessin::curseur(ui, &mut p, 3.0..=200.0, largeur);
         ui.label(egui::RichText::new(texte_position(p as u8)).size(12.5).color(pal.muted));
         if r.changed() {
             act.push(Act::Choisir(base.avec_position(p as u8, self.orig)));
@@ -512,7 +520,7 @@ impl Module {
         });
         let champ = |ui: &mut Ui, s: &mut String, label: &str| -> bool {
             ui.label(egui::RichText::new(label).color(pal.muted));
-            let r = ui.add(egui::TextEdit::singleline(s).desired_width(50.0));
+            let r = ui.add(egui::TextEdit::singleline(s).desired_width(58.0));
             r.changed() && parse_heure(s).is_some()
         };
         ui.horizontal(|ui| {
@@ -544,11 +552,11 @@ impl Module {
             ui.horizontal(|ui| {
                 ui.add_sized([80.0, 20.0], egui::Label::new(nom_niveau(&n.nom)));
                 let mut l = (n.etat.lum * 100.0).round();
-                ui.spacing_mut().slider_width = 300.0;
-                if ui.add(egui::Slider::new(&mut l, 3.0..=100.0).suffix(" %")).changed() {
-                    n.etat.lum = l / 100.0;
+                if crate::dessin::curseur(ui, &mut l, 3.0..=100.0, 300.0).changed() {
+                    n.etat.lum = l.round() / 100.0;
                     sale = true;
                 }
+                ui.label(egui::RichText::new(format!("{:.0} %", l)).color(pal.muted));
             });
         }
         ui.label(egui::RichText::new(tr!("Réglages par jeu : onglet Jeu.")).size(12.0).color(pal.muted));

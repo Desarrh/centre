@@ -11,7 +11,12 @@ pub fn dossier() -> PathBuf {
     #[cfg(test)]
     return crate::essai::dossier("");
     #[cfg(not(test))]
-    std::env::var_os("CENTRE_DIR").map(PathBuf::from).unwrap_or_else(|| socle::paths::config_dir(APP))
+    match std::env::var_os("CENTRE_DIR") {
+        Some(d) => PathBuf::from(d),
+        // règle n° 0 : en mode test, jamais les vrais réglages (ni `centre-etat.json`)
+        None if socle::testmode::enabled() => std::env::temp_dir().join("CentreTest"),
+        None => socle::paths::config_dir(APP),
+    }
 }
 
 pub fn chemin(module: &str) -> PathBuf {

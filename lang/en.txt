@@ -167,3 +167,23 @@ Aucune = None
 Rétablir le son = Unmute
 Couper le son = Mute
 Réglages remis comme avant le dernier arrêt du Centre = Settings restored to how they were before Centre last stopped
+
+# --- habillage (0.5.0) : accueil et réglages
+APPARENCE = APPEARANCE
+Anti-veille = Keep awake
+Aucun = None
+Ctrl+K : toutes les commandes · F1 : aide = Ctrl+K: all commands · F1: help
+Fiches par jeu : {n} = Game profiles: {n}
+HUD jamais = HUD never
+HUD toujours = HUD always
+Jeu en cours = Current game
+LED {e} = LEDs {e}
+Luminosité (rétroéclairage au minimum) = Brightness (backlight at minimum)
+Luminosité, puis rétroéclairage ({k}) = Brightness, then backlight ({k})
+Rétroéclairage = Backlight
+Un deuxième clic termine la scène et remet tout comme avant. = A second click ends the scene and puts everything back.
+Veille dans = Sleep in
+fiche : {r} = profile: {r}
+fiche sans réglage = profile with no setting
+pas de fiche pour cette appli = no profile for this app
+écran {n} = screen {n}

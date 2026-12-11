@@ -72,6 +72,12 @@ impl Systeme for Win {
         unsafe { GetLocalTime(&mut t) };
         (t.wDayOfWeek as u32, t.wHour as u32, t.wMinute as u32)
     }
+    fn jour(&self) -> String {
+        let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
+        // SAFETY : structure locale
+        unsafe { GetLocalTime(&mut t) };
+        format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)
+    }
     fn inactif(&self) -> Duration {
         let mut l = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
         // SAFETY : structure locale de taille indiquée

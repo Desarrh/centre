@@ -173,6 +173,8 @@ impl App {
         theme::install_fonts_with(ctx, theme::FontOptions { bold: true, ..Default::default() });
         theme::install_display(ctx);
         ctx.set_zoom_factor(dessin::ZOOM);
+        // la mise en page de la maquette fait foi : pas de zoom Ctrl+Plus / Ctrl+Moins / Ctrl+0
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let converti = r.convertir_theme();
         let mut hab = Habillage::new(ctx, identite::CENTRE, r.apparence.clone(), theme::system_dark(ctx));
         if test {
@@ -229,6 +231,7 @@ impl App {
         a.jeux.importer(&a.ecran.r.profils.clone(), &a.son.moteur.reglages.profils.clone(), &a.hud.r.jeux.clone(), &a.hud.r.exclus.clone());
         a.distribuer();
         if !test {
+            photo_bilan();
             a.reprendre();
             a.enregistrer_raccourcis();
             tray::set_parler(a.micro.touche_parler());
@@ -644,6 +647,7 @@ impl App {
         self.affichage.retablir();
         self.energie.urgence();
         self.micro.urgence();
+        self.presence.ecrire(true);
         self.flush();
         if !socle::testmode::enabled() {
             // rétroéclairage d'origine remis tout de suite (le thread DDC ne survit pas à la sortie)
@@ -1516,6 +1520,43 @@ fn barre_teintes(p: &egui::Painter, r: Rect) {
     p.add(m);
 }
 
+/// Contrat Centre → Bilan : au démarrage, une fois par jour au plus, `Bilan.exe --photo`
+/// (`<Dev>\bilan\dist`, à côté des autres applis), en priorité basse, sans fenêtre, sans
+/// attendre ; seulement si l'exe connaît `--photo` (un ancien Bilan ouvrirait sa fenêtre).
+/// Jamais en mode test (règle n° 0).
+fn photo_bilan() {
+    if cfg!(test) || socle::testmode::enabled() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("bilan-photo".into()).spawn(|| {
+        use std::os::windows::process::CommandExt;
+        let marque = crate::stockage::dossier().join("bilan-photo.txt");
+        let jour = date_locale();
+        if std::fs::read_to_string(&marque).is_ok_and(|t| t.trim() == jour) {
+            return;
+        }
+        let Some(exe) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.parent()?.join(r"bilan\dist\Bilan.exe"))) else { return };
+        if !std::fs::read(&exe).is_ok_and(|b| b.windows(7).any(|w| w == b"--photo")) {
+            return;
+        }
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
+        let lance = std::process::Command::new(&exe).arg("--photo").creation_flags(0x0800_0000 | 0x0000_4000).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+        if lance.is_ok() {
+            let _ = std::fs::create_dir_all(crate::stockage::dossier());
+            let _ = std::fs::write(&marque, jour);
+        }
+    });
+}
+
+/// Date locale, « AAAA-MM-JJ ».
+fn date_locale() -> String {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    // SAFETY : structure locale
+    unsafe { GetLocalTime(&mut t) };
+    format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)
+}
+
 /// Heure locale : heures, minutes, secondes, millisecondes.
 fn heure_locale() -> (u16, u16, u16, u16) {
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -1568,6 +1609,20 @@ mod tests {
     fn app() -> App {
         crate::essai::dossier("app");
         App::new(&egui::Context::default(), true)
+    }
+
+    #[test]
+    fn zoom_fixe_malgre_ctrl_plus_et_ctrl_0() {
+        crate::essai::dossier("app");
+        let ctx = egui::Context::default();
+        let _a = App::new(&ctx, true);
+        let mods = egui::Modifiers::COMMAND;
+        for key in [egui::Key::Plus, egui::Key::Equals, egui::Key::Minus, egui::Key::Num0] {
+            let mut raw = egui::RawInput::default();
+            raw.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: mods });
+            ctx.run_ui(raw, |_| {}).textures_delta.clear();
+            assert_eq!(ctx.zoom_factor(), dessin::ZOOM, "{key:?}");
+        }
     }
 
     #[test]

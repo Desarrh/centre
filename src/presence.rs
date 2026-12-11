@@ -1,7 +1,9 @@
 //! Présence : « Je reviens » (absent), calcul d'IA sans l'utilisateur, rituel du soir.
 //! Ici : les réglages et les décisions, testées sur un faux système. Ce qui touche aux autres
 //! modules (LED, micro, écran, scènes, HUD) est appliqué par `app.rs`.
-//! Sondage lent (15 s) seulement si l'absence ou le soir est activé : jamais de boucle serrée.
+//! Sondage lent (15 s) seulement si l'absence ou le soir est activé : jamais de boucle serrée ;
+//! sinon toutes les 5 min, pour le temps de présence du jour (`presence.tsv`, contrat Centre →
+//! Bilan : une ligne `AAAA-MM-JJ<TAB>minutes` par jour, 400 jours, écrit au plus toutes les 5 min).
 
 mod win;
 
@@ -11,6 +13,11 @@ use socle::tr;
 use std::time::{Duration, Instant};
 
 pub const SONDAGE: Duration = Duration::from_secs(15);
+/// Temps de présence : pas de réveil plus fréquent que celui-ci pour lui seul, et pas
+/// d'écriture plus fréquente ; un écart plus long entre deux mesures (veille) ne compte pas plus.
+pub const COMPTE: Duration = Duration::from_secs(300);
+/// Jours gardés dans `presence.tsv`.
+const JOURS: usize = 400;
 
 /// Ce que le module demande à Windows (faux en essai : jamais de vraie pause, priorité ni
 /// fermeture).
@@ -18,6 +25,8 @@ pub trait Systeme: Send {
     fn maintenant(&self) -> Instant;
     /// (jour de la semaine, 0 = dimanche ; heure ; minute)
     fn local(&self) -> (u32, u32, u32);
+    /// date locale, « AAAA-MM-JJ »
+    fn jour(&self) -> String;
     /// depuis la dernière entrée clavier ou souris
     fn inactif(&self) -> Duration;
     /// une fenêtre en plein écran (vidéo, jeu) est au premier plan
@@ -139,8 +148,21 @@ struct Soir {
     fini: bool,
 }
 
+/// Temps de présence active du jour (même détection que « Je reviens »).
+#[derive(Default)]
+struct Compteur {
+    jour: String,
+    secondes: u64,
+    dernier: Option<Instant>,
+    ecrit: Option<Instant>,
+    sale: bool,
+}
+
 pub struct Module {
     pub r: Reglages,
+    compteur: Compteur,
+    /// `presence.tsv` ; None : rien d'écrit (essais du module)
+    fichier: Option<std::path::PathBuf>,
     sale: bool,
     sys: Box<dyn Systeme>,
     verrou: bool,
@@ -157,11 +179,14 @@ pub struct Module {
 impl Module {
     pub fn new(test: bool) -> Self {
         let sys: Box<dyn Systeme> = if test { Box::new(Faux::default()) } else { Box::new(win::Win::default()) };
-        Self::avec(sys, crate::stockage::charger("presence"))
+        let mut m = Self::avec(sys, crate::stockage::charger("presence"));
+        // règle n° 0 : en mode test, `dossier()` n'est jamais le vrai %APPDATA%\Centre
+        m.fichier = Some(crate::stockage::dossier().join("presence.tsv"));
+        m
     }
 
     fn avec(sys: Box<dyn Systeme>, r: Reglages) -> Self {
-        Module { r, sale: false, sys, verrou: false, absence: Absence::default(), calcul: None, ia_auto: false, soir: Soir::default(), medias: vec![] }
+        Module { r, compteur: Compteur::default(), fichier: None, sale: false, sys, verrou: false, absence: Absence::default(), calcul: None, ia_auto: false, soir: Soir::default(), medias: vec![] }
     }
 
     pub fn absent(&self) -> bool {
@@ -178,6 +203,7 @@ impl Module {
     pub fn tick(&mut self) -> Vec<Action> {
         let mut a = vec![];
         let now = self.sys.maintenant();
+        self.compter(now);
         // --- absence
         if self.r.absent {
             let inactif = self.sys.inactif();
@@ -243,7 +269,46 @@ impl Module {
 
     /// Faut-il un réveil régulier ?
     pub fn reveil(&self) -> Option<Duration> {
-        (self.r.absent || self.r.soir || self.ia_auto).then_some(SONDAGE)
+        Some(if self.r.absent || self.r.soir || self.ia_auto { SONDAGE } else { COMPTE })
+    }
+
+    /// Ajoute le temps écoulé depuis la mesure d'avant s'il y a quelqu'un (session ouverte, et
+    /// clavier ou souris récents ou plein écran), puis écrit au plus toutes les 5 min.
+    fn compter(&mut self, now: Instant) {
+        let jour = self.sys.jour();
+        let present = !self.verrou && !(self.sys.inactif() >= Duration::from_secs(self.r.inactivite_min.max(1) as u64 * 60) && !self.sys.plein_ecran());
+        if jour != self.compteur.jour {
+            // nouveau jour (ou démarrage) : finir l'ancien, reprendre le nouveau où il en était
+            self.ecrire(true);
+            let deja = self.fichier.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| minutes_du_jour(&t, &jour)).unwrap_or(0);
+            self.compteur = Compteur { jour, secondes: deja as u64 * 60, dernier: self.compteur.dernier, ecrit: self.compteur.ecrit, sale: false };
+        }
+        if let (Some(d), true) = (self.compteur.dernier, present) {
+            let dt = now.saturating_duration_since(d).min(COMPTE);
+            let avant = self.compteur.secondes / 60;
+            self.compteur.secondes += dt.as_secs();
+            self.compteur.sale |= self.compteur.secondes / 60 != avant;
+        }
+        self.compteur.dernier = Some(now);
+        self.ecrire(false);
+    }
+
+    /// Écrit le temps du jour dans `presence.tsv` (au plus toutes les 5 min, sauf `force`).
+    pub fn ecrire(&mut self, force: bool) {
+        let c = &mut self.compteur;
+        let now = self.sys.maintenant();
+        if !c.sale || c.jour.is_empty() || (!force && c.ecrit.is_some_and(|e| now.saturating_duration_since(e) < COMPTE)) {
+            return;
+        }
+        let Some(f) = &self.fichier else { return };
+        let ancien = std::fs::read_to_string(f).unwrap_or_default();
+        let texte = maj_tsv(&ancien, &c.jour, (c.secondes / 60) as u32);
+        let tmp = f.with_extension("tsv.tmp");
+        let _ = std::fs::create_dir_all(f.parent().unwrap_or(f));
+        if std::fs::write(&tmp, texte).and_then(|_| std::fs::rename(&tmp, f)).is_ok() {
+            c.sale = false;
+            c.ecrit = Some(now);
+        }
     }
 
     /// Soirée en cours : (jour de la soirée, week-end, minutes depuis le coucher, minutes de
@@ -330,6 +395,7 @@ impl Module {
     }
 
     pub fn flush(&mut self) {
+        self.ecrire(false);
         if std::mem::take(&mut self.sale) {
             if let Err(e) = crate::stockage::sauver("presence", &self.r) {
                 crate::avis::erreur(e);
@@ -447,6 +513,23 @@ impl Module {
     }
 }
 
+/// Minutes notées pour ce jour dans `presence.tsv`.
+fn minutes_du_jour(texte: &str, jour: &str) -> Option<u32> {
+    texte.lines().find_map(|l| l.strip_prefix(jour)?.strip_prefix('\t')?.trim().parse().ok())
+}
+
+/// `presence.tsv` avec la ligne de ce jour mise à jour, trié par date, 400 jours au plus.
+fn maj_tsv(texte: &str, jour: &str, minutes: u32) -> String {
+    let mut v: Vec<(String, u32)> = texte.lines().filter_map(|l| {
+        let (d, m) = l.split_once('\t')?;
+        (d.len() == 10 && d != jour).then(|| Some((d.to_string(), m.trim().parse().ok()?))).flatten()
+    }).collect();
+    v.push((jour.to_string(), minutes));
+    v.sort();
+    let debut = v.len().saturating_sub(JOURS);
+    v[debut..].iter().map(|(d, m)| format!("{d}\t{m}\n")).collect()
+}
+
 // --- faux système des essais ---------------------------------------------------------------------
 
 #[derive(Default)]
@@ -458,6 +541,7 @@ pub struct Faux {
 pub struct FauxEtat {
     pub secondes: u64,
     pub local: (u32, u32, u32),
+    pub jour: String,
     pub inactif: u64,
     pub plein_ecran: bool,
     pub gpu: f32,
@@ -474,6 +558,9 @@ impl Systeme for Faux {
     }
     fn local(&self) -> (u32, u32, u32) {
         self.t.lock().unwrap().local
+    }
+    fn jour(&self) -> String {
+        self.t.lock().unwrap().jour.clone()
     }
     fn inactif(&self) -> Duration {
         Duration::from_secs(self.t.lock().unwrap().inactif)
@@ -542,6 +629,39 @@ mod tests {
         assert_eq!(p.session(true), [Action::Partir]);
         assert_eq!(p.session(false), [Action::Revenir]);
         assert_eq!(t.lock().unwrap().reprises.len(), 1, "rien mis en pause la 2e fois : rien à reprendre");
+    }
+
+    #[test]
+    fn temps_de_presence() {
+        let (mut p, t) = m();
+        let dir = crate::essai::dossier("presence-tsv");
+        let f = dir.join("presence.tsv");
+        std::fs::write(&f, "2026-12-09\t300\n2026-12-10\t45\n").unwrap();
+        p.fichier = Some(f.clone());
+        t.lock().unwrap().jour = "2026-12-10".into();
+        p.tick(); // reprend les 45 min déjà notées
+        // 10 min présent (mesures toutes les 15 s), puis 10 min absent
+        for _ in 0..40 {
+            t.lock().unwrap().secondes += 15;
+            p.tick();
+        }
+        t.lock().unwrap().inactif = 600;
+        for _ in 0..40 {
+            t.lock().unwrap().secondes += 15;
+            p.tick();
+        }
+        p.ecrire(true);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "2026-12-09\t300\n2026-12-10\t55\n");
+        // une veille de 3 h ne compte que 5 min ; le jour change : nouvelle ligne
+        t.lock().unwrap().inactif = 0;
+        t.lock().unwrap().secondes += 3 * 3600;
+        t.lock().unwrap().jour = "2026-12-11".into();
+        p.tick();
+        p.ecrire(true);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "2026-12-09\t300\n2026-12-10\t55\n2026-12-11\t5\n");
+        // 400 jours au plus
+        let long: String = (0..450).map(|i| format!("2025-{:02}-{:02}\t1\n", 1 + i / 28 % 12, 1 + i % 28)).collect();
+        assert_eq!(maj_tsv(&long, "2026-12-11", 3).lines().count(), 400);
     }
 
     #[test]

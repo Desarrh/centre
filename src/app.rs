@@ -170,8 +170,9 @@ impl App {
         raccourcis::completer(&mut r.raccourcis);
         // tests : toujours en français (les textes attendus sont les clés)
         socle::i18n::init(&crate::LANGUES, if cfg!(test) { "fr" } else { &r.langue });
-        theme::install_fonts(ctx);
+        theme::install_fonts_with(ctx, theme::FontOptions { bold: true, ..Default::default() });
         theme::install_display(ctx);
+        ctx.set_zoom_factor(dessin::ZOOM);
         let converti = r.convertir_theme();
         let mut hab = Habillage::new(ctx, identite::CENTRE, r.apparence.clone(), theme::system_dark(ctx));
         if test {
@@ -883,14 +884,17 @@ impl App {
         }
         let pal = self.pal;
         let s = ui.max_rect();
-        let m = 20.0;
-        let col = Rect::from_min_size(s.min + vec2(m, m), vec2(206.0, s.height() - 2.0 * m));
+        // colonne (maquette A : marge 16, largeur 210)
+        let col = Rect::from_min_size(s.min + vec2(16.0, 16.0), vec2(210.0, s.height() - 32.0));
         self.colonne(ui, col, &pal);
-        let panneau = Rect::from_min_max(pos2(col.right() + 16.0, s.top() + m), pos2(s.right() - m, s.bottom() - m));
         if self.r.onglet == Onglet::Accueil {
-            // accueil : des tuiles séparées, le fond visible entre elles
-            self.accueil(ui, &pal, panneau);
+            // accueil (maquette B) : l'heure en haut, puis des tuiles séparées, le fond visible
+            // entre elles ; grille de 96 points du haut à 30 du bas, 36 à droite
+            let z = Rect::from_min_max(pos2(col.right() + 20.0, s.top() + 96.0), pos2(s.right() - 36.0, s.bottom() - 30.0));
+            self.horloge(ui, pos2(z.left(), s.top() + 42.0));
+            self.accueil(ui, &pal, z);
         } else {
+            let panneau = Rect::from_min_max(pos2(col.right() + 20.0, s.top() + 16.0), pos2(s.right() - 16.0, s.bottom() - 16.0));
             // autres onglets : un panneau de verre
             dessin::verre(ui, &pal, panneau, dessin::ARRONDI);
             let dedans = panneau.shrink2(vec2(28.0, 20.0));
@@ -931,49 +935,49 @@ impl App {
             Onglet::Affichage => self.affichage.resume(),
             Onglet::Energie => self.energie.resume(),
             Onglet::Led => self.led.resume(),
-            Onglet::Reglages => tr!("Ctrl+K : toutes les commandes · F1 : aide").into(),
+            Onglet::Reglages => String::new(),
         };
         (o.nom().to_string(), resume)
     }
 
-    /// Colonne d'onglets en verre : logo, 9 onglets (Ctrl+1…9), outils et version en bas.
+    /// Colonne d'onglets en verre (maquette A) : logo, 9 onglets (Ctrl+1…9), outils en bas.
     fn colonne(&mut self, ui: &mut Ui, col: Rect, pal: &Colors) {
         dessin::verre(ui, pal, col, dessin::ARRONDI);
-        let logo = Rect::from_min_size(pos2(col.left() + 16.0, col.top() + 16.0), vec2(30.0, 30.0));
-        ui.painter().rect_filled(logo, CornerRadius::same(7), theme::hex(0x0F1B2D));
+        let logo = Rect::from_min_size(pos2(col.left() + 18.0, col.top() + 18.0), vec2(34.0, 34.0));
+        ui.painter().rect_filled(logo, CornerRadius::same(9), theme::hex(0x0F1B2D));
         for (k, c) in [0xF2A65Au32, 0x6FA8FF, 0x7FD49C].iter().enumerate() {
-            let x = logo.left() + 8.0 + k as f32 * 7.0;
-            ui.painter().vline(x, logo.top() + 7.0..=logo.bottom() - 7.0, Stroke::new(1.5, Color32::WHITE.gamma_multiply(0.3)));
-            ui.painter().circle_filled(pos2(x, logo.top() + 11.0 + k as f32 * 4.0), 2.6, theme::hex(*c));
+            let x = logo.left() + 9.0 + k as f32 * 8.0;
+            ui.painter().vline(x, logo.top() + 8.0..=logo.bottom() - 8.0, Stroke::new(1.5, Color32::WHITE.gamma_multiply(0.3)));
+            ui.painter().circle_filled(pos2(x, logo.top() + 12.0 + k as f32 * 5.0), 3.0, theme::hex(*c));
         }
-        ui.painter().text(pos2(logo.right() + 10.0, logo.center().y), Align2::LEFT_CENTER, "Centre", dessin::fd(18.0), pal.text);
-        let mut y = col.top() + 66.0;
+        let nom = ui.painter().text(pos2(logo.right() + 12.0, logo.center().y), Align2::LEFT_CENTER, "Centre", dessin::fd(19.0), pal.text);
+        ui.interact(logo.union(nom), Id::unique("logo"), Sense::hover()).on_hover_text(tr!(socle::i18n::txt::VERSIONS, app = "Centre", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION));
+        let mut y = col.top() + 76.0;
         for (i, o) in Onglet::TOUS.into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(col.left() + 8.0, y), vec2(col.width() - 16.0, 36.0));
-            y += 38.0;
+            let r = Rect::from_min_size(pos2(col.left() + 10.0, y), vec2(col.width() - 20.0, 40.0));
+            y += 44.0;
             let actif = self.r.onglet == o;
             let resp = ui.interact(r, Id::unique(("onglet", i)), Sense::click());
             if actif {
-                ui.painter().rect_filled(r, CornerRadius::same(7), pal.accent);
+                ui.painter().rect_filled(r, CornerRadius::same(12), pal.accent.gamma_multiply(0.9));
             } else {
-                anim::fond(ui, r, &resp, false, pal.hover_bg, pal.sel_bg, CornerRadius::same(7));
+                anim::fond(ui, r, &resp, false, pal.hover_bg, pal.sel_bg, CornerRadius::same(12));
             }
             let c = if actif { pal.on_accent } else { pal.text };
-            let ic = Rect::from_center_size(pos2(r.left() + 20.0, r.center().y), vec2(17.0, 17.0));
+            let ic = Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(17.0, 17.0));
             match o.icone() {
                 Some(i) => icons::paint(ui.painter(), ic, i, c),
                 None if o == Onglet::Led => led_icone(ui.painter(), ic),
                 None => crate::micro_icone(ui.painter(), ic, c, false),
             }
-            ui.painter().text(pos2(r.left() + 40.0, r.center().y), Align2::LEFT_CENTER, o.nom(), if actif { dessin::fb(14.0) } else { dessin::f(14.0) }, c);
-            ui.painter().text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, format!("{}", i + 1), dessin::f(11.0), if actif { c.gamma_multiply(0.75) } else { pal.muted });
+            ui.painter().text(pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, o.nom(), if actif { dessin::fb(14.0) } else { dessin::f(14.0) }, c);
+            ui.painter().text(pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, format!("{}", i + 1), dessin::f(11.0), if actif { c.gamma_multiply(0.7) } else { pal.muted.gamma_multiply(0.7) });
             if resp.on_hover_text(format!("Ctrl+{}", i + 1)).clicked() {
                 self.ouvrir_onglet(o);
             }
         }
-        let bas = Rect::from_min_max(pos2(col.left() + 12.0, col.bottom() - 120.0), pos2(col.right() - 12.0, col.bottom() - 10.0));
+        let bas = Rect::from_min_max(pos2(col.left() + 12.0, col.bottom() - 120.0), pos2(col.right() - 12.0, col.bottom() - 8.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(bas).layout(egui::Layout::bottom_up(egui::Align::Min)), |ui| {
-            ui.label(egui::RichText::new(tr!(socle::i18n::txt::VERSIONS, app = "Centre", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION)).size(11.0).color(pal.muted));
             ui.horizontal(|ui| {
                 if icons::button(ui, if self.hab.sombre() { Icon::Sun } else { Icon::Moon }, 28.0, Look::tool(pal), tr!("Thème clair / sombre")).clicked() {
                     let ctx = ui.ctx().clone();
@@ -999,6 +1003,15 @@ impl App {
                 }
             }
         });
+    }
+
+    /// L'heure en haut de l'accueil (maquette B). Une seule image par minute, et seulement
+    /// panneau ouvert (les demandes d'image panneau fermé sont ignorées).
+    fn horloge(&self, ui: &Ui, pos: egui::Pos2) {
+        let (h, m, s, ms) = heure_locale();
+        let c = if self.hab.avec_image() && self.hab.sombre() { Color32::WHITE } else { self.pal.text };
+        ui.painter().text(pos, Align2::LEFT_CENTER, format!("{h:02}:{m:02}"), dessin::fd(26.0), c);
+        ui.ctx().request_repaint_after(Duration::from_millis((60 - s as u64) * 1000 - ms as u64 + 20));
     }
 
     fn contenu(&mut self, ui: &mut Ui, pal: &Colors) {
@@ -1059,18 +1072,16 @@ impl App {
                 let texte = if jeu_seul { tr!("Mode jeu").to_string() } else { tr!(&s.nom).to_string() };
                 let b = egui::Button::new(egui::RichText::new(texte).size(15.0).color(if actif { pal.on_accent } else { pal.text })).fill(if actif { pal.accent } else { pal.soft });
                 let mut r = ui.add_sized([150.0, 40.0], b);
-                if s.id == "jeu" {
-                    let k = self.r.raccourcis.iter().find(|(a, _)| *a == Act::ModeJeu).map(|(_, t)| socle::i18n::keys(t)).unwrap_or_default();
-                    r = r.on_hover_text(tr!("Activer ou terminer ({k})", k = k));
+                if actif {
+                    r = r.on_hover_text(tr!("Terminer : tout revient comme avant"));
+                } else if s.id == "jeu" {
+                    r = r.on_hover_text(self.touche(Act::ModeJeu));
                 }
                 if r.clicked() {
                     clic = Some(i);
                 }
             }
         });
-        if let Some(i) = self.scenes.active {
-            ui.label(egui::RichText::new(tr!("Scène active : {s}. Un deuxième clic la termine et remet tout comme avant.", s = self.scenes.nom(i))).size(12.0).color(pal.live));
-        }
         if let Some(i) = clic {
             let t = self.basculer_scene(i);
             avis::info(t);
@@ -1082,38 +1093,36 @@ impl App {
         self.r.raccourcis.iter().find(|(b, _)| *b == a).map(|(_, t)| socle::i18n::keys(t)).unwrap_or_default()
     }
 
-    /// Accueil en tuiles séparées qui flottent sur le fond (maquette B) : grands curseurs
-    /// verticaux pour l'écran et le son, scènes et bascules en boutons ronds, puis sortie,
-    /// affichage, énergie, LED et jeu. Le titre d'une tuile ouvre son onglet.
+    /// Accueil en tuiles séparées qui flottent sur le fond (maquette B, mêmes nombres) : grands
+    /// curseurs verticaux pour l'écran et le son, scènes et bascules en boutons ronds, puis
+    /// sortie, affichage, énergie, LED et jeu. Le titre d'une tuile ouvre son onglet.
     fn accueil(&mut self, ui: &mut Ui, p: &Colors, z: Rect) {
         let mut t: Option<String> = None;
         let mut aller = None;
-        let gap = 16.0;
+        let gap = 14.0;
         let (uw, uh) = ((z.width() - 5.0 * gap) / 6.0, (z.height() - 3.0 * gap) / 4.0);
         let cell = |c: f32, r: f32, wc: f32, hr: f32| Rect::from_min_size(pos2(z.left() + c * (uw + gap), z.top() + r * (uh + gap)), vec2(wc * uw + (wc - 1.0) * gap, hr * uh + (hr - 1.0) * gap));
         let (inv, sur_inv) = dessin::inverse(ui);
-        let rad = dessin::ARRONDI;
+        let rad = dessin::TUILE;
         // fond d'un rond ou d'une ligne au repos, puis survolé : neutre, lisible dans les deux thèmes
         let neutre = |h: f32| p.text.gamma_multiply(0.09 + 0.07 * h);
 
-        // écran : luminosité, puis rétroéclairage au-delà de 100
+        // écran : luminosité, puis rétroéclairage au-delà de 100 ; un clic sur la valeur passe
+        // au niveau suivant
         let lum = cell(0.0, 0.0, 1.0, 2.0);
         dessin::verre(ui, p, lum, rad);
         let pos = self.ecran.position();
-        ui.painter().text(pos2(lum.center().x, lum.top() + 30.0), Align2::CENTER_CENTER, format!("{} %", if pos > 100 { pos - 100 } else { pos }), dessin::fb(16.0), p.text);
+        let v = ui.painter().text(pos2(lum.center().x, lum.top() + 26.0), Align2::CENTER_CENTER, format!("{} %", if pos > 100 { pos - 100 } else { pos }), dessin::fb(15.0), p.text);
         let niveau = self.ecran.niveau_actuel().and_then(|i| self.ecran.r.niveaux.get(i)).map(|n| ecran::panneau::nom_niveau(&n.nom).to_string());
-        let sous = match niveau {
-            Some(n) if pos > 100 => format!("{n} · {}", tr!("Rétroéclairage")),
-            Some(n) => n,
-            None if pos > 100 => tr!("Rétroéclairage").to_string(),
-            None => String::new(),
-        };
-        let r = Rect::from_center_size(pos2(lum.center().x, lum.top() + 54.0), vec2(lum.width() - 16.0, 18.0));
-        ui.painter().text(r.center(), Align2::CENTER_CENTER, sous, dessin::f(12.5), p.muted);
-        if ui.interact(r, Id::unique("acc.niveau"), Sense::click()).on_hover_text(tr!("Niveau suivant ({k})", k = self.touche(Act::EcranSuivant))).clicked() {
+        let mut bulle: Vec<String> = niveau.into_iter().collect();
+        if pos > 100 {
+            bulle.push(tr!("Rétroéclairage").into());
+        }
+        bulle.push(tr!("Niveau suivant ({k})", k = self.touche(Act::EcranSuivant)));
+        if ui.interact(v.expand2(vec2(24.0, 8.0)), Id::unique("acc.niveau"), Sense::click()).on_hover_text(bulle.join(" · ")).clicked() {
             t = Some(self.ecran.suivant());
         }
-        let rail = Rect::from_min_max(pos2(lum.left() + 22.0, lum.top() + 76.0), pos2(lum.right() - 22.0, lum.bottom() - 22.0));
+        let rail = lum.shrink2(vec2(26.0, 46.0)).translate(vec2(0.0, 16.0));
         let mut v = pos as f32;
         if dessin::curseur_vertical(ui, Id::unique("acc.lum"), rail, &mut v, 3.0..=200.0, inv, Icon::Sun, sur_inv).on_hover_text(tr!("Luminosité, puis rétroéclairage ({k})", k = self.touche(Act::EcranPlus))).changed() && v.round() as u8 != pos {
             self.ecran.regler_position(v.round() as u8);
@@ -1124,9 +1133,8 @@ impl App {
         dessin::verre(ui, p, vol, rad);
         let (g, muet) = self.son.general();
         let txt = if muet { tr!("muet").to_string() } else { format!("{} %", (g * 100.0).round()) };
-        ui.painter().text(pos2(vol.center().x, vol.top() + 30.0), Align2::CENTER_CENTER, txt, dessin::fb(16.0), p.text);
-        ui.painter().text(pos2(vol.center().x, vol.top() + 54.0), Align2::CENTER_CENTER, tr!("Général"), dessin::f(12.5), p.muted);
-        let rail = Rect::from_min_max(pos2(vol.left() + 22.0, vol.top() + 76.0), pos2(vol.right() - 22.0, vol.bottom() - 22.0));
+        ui.painter().text(pos2(vol.center().x, vol.top() + 26.0), Align2::CENTER_CENTER, txt, dessin::fb(15.0), p.text);
+        let rail = vol.shrink2(vec2(26.0, 46.0)).translate(vec2(0.0, 16.0));
         let mut v = g * 100.0;
         if dessin::curseur_vertical(ui, Id::unique("acc.vol"), rail, &mut v, 0.0..=100.0, p.accent, if muet { Icon::Mute } else { Icon::Volume }, p.on_accent).on_hover_text(tr!("Molette sur l'icône : volume général")).changed() {
             self.son.regler_general(v / 100.0);
@@ -1135,15 +1143,13 @@ impl App {
         // scènes : boutons ronds (un deuxième clic termine la scène)
         let sc = cell(2.0, 0.0, 4.0, 1.0);
         dessin::verre(ui, p, sc, rad);
-        let droite = if self.scenes.active.is_some() { tr!("Un deuxième clic termine la scène et remet tout comme avant.") } else { "" };
-        titre_tuile(ui, p, sc, None, tr!("Scènes"), Onglet::Reglages, droite, &mut aller);
+        titre_tuile(ui, p, sc, None, tr!("Scènes"), Onglet::Reglages, &mut aller);
         let n = self.scenes.r.scenes.len().max(1) as f32;
         let pas = (sc.width() - 48.0) / n;
-        let rr = (uh * 0.16).clamp(22.0, 32.0);
         let mut clic = None;
         for (i, s) in self.scenes.r.scenes.iter().enumerate() {
-            let c = pos2(sc.left() + 24.0 + pas * (i as f32 + 0.5), sc.center().y + 8.0);
-            let zone = Rect::from_center_size(pos2(c.x, c.y + 10.0), vec2(pas.min(rr * 2.0 + 40.0), rr * 2.0 + 36.0));
+            let c = pos2(sc.left() + 24.0 + pas * (i as f32 + 0.5), sc.center().y + 6.0);
+            let zone = Rect::from_center_size(pos2(c.x, c.y + 12.0), vec2(pas.min(100.0), 96.0));
             let resp = ui.interact(zone, Id::unique(("acc.scene", i)), Sense::click());
             let on = self.scenes.active == Some(i);
             let h = anim::t(ui.ctx(), resp.id.with("h"), resp.hovered());
@@ -1155,18 +1161,24 @@ impl App {
                 "ia" => Icon::Bolt,
                 _ => Icon::Star,
             };
+            let rr = 30.0 + 2.0 * h;
             if on {
-                dessin::rond(ui, c, rr, p.accent, ic, p.on_accent);
+                dessin::rond(ui, c, rr, p.accent, ic, 24.0, p.on_accent);
             } else {
-                dessin::rond(ui, c, rr, neutre(h), ic, p.text);
+                dessin::rond(ui, c, rr, neutre(h), ic, 24.0, p.text);
             }
-            ui.painter().text(pos2(c.x, c.y + rr + 16.0), Align2::CENTER_CENTER, tr!(&s.nom), if on { dessin::fb(13.0) } else { dessin::f(13.0) }, p.text);
+            ui.painter().text(pos2(c.x, c.y + 46.0), Align2::CENTER_CENTER, tr!(&s.nom), if on { dessin::fb(13.0) } else { dessin::f(13.0) }, p.text);
             let k = match s.id.as_str() {
                 "jeu" => self.touche(Act::ModeJeu),
                 "ia" => self.touche(Act::ModeIa),
                 _ => String::new(),
             };
-            let resp = if k.is_empty() { resp } else { resp.on_hover_text(tr!("Activer ou terminer ({k})", k = k)) };
+            let bulle = match (on, k.is_empty()) {
+                (true, _) => tr!("Terminer : tout revient comme avant").to_string(),
+                (false, false) => k,
+                (false, true) => String::new(),
+            };
+            let resp = if bulle.is_empty() { resp } else { resp.on_hover_text(bulle) };
             if resp.clicked() {
                 clic = Some(i);
             }
@@ -1192,20 +1204,18 @@ impl App {
             dessin::verre(ui, p, r, rad);
             let resp = ui.interact(r, Id::unique(("acc.bascule", i)), Sense::click());
             let h = anim::t(ui.ctx(), resp.id.with("h"), resp.hovered());
-            let c = pos2(r.left() + 44.0, r.top() + 46.0);
+            let c = pos2(r.left() + 42.0, r.top() + 44.0);
             let (fond, trait_) = if on { (couleur, Color32::WHITE) } else { (neutre(h), p.text) };
             match ic {
-                Some(ic) => dessin::rond(ui, c, 24.0, fond, ic, trait_),
+                Some(ic) => dessin::rond(ui, c, 22.0, fond, ic, 20.0, trait_),
                 None => {
-                    ui.painter().circle_filled(c, 24.0, fond);
+                    ui.painter().circle_filled(c, 22.0, fond);
                     crate::micro_icone(ui.painter(), Rect::from_center_size(c, vec2(20.0, 20.0)), trait_, on);
                 }
             }
-            if !k.is_empty() {
-                ui.painter().text(pos2(r.right() - 16.0, r.top() + 22.0), Align2::RIGHT_CENTER, &k, dessin::f(11.5), p.muted);
-            }
-            dessin::ligne(ui, pos2(r.left() + 22.0, r.bottom() - 46.0), nom, dessin::fb(15.0), p.text, r.width() - 34.0);
-            dessin::ligne(ui, pos2(r.left() + 22.0, r.bottom() - 24.0), etat, dessin::f(12.5), p.muted, r.width() - 34.0);
+            dessin::ligne(ui, pos2(r.left() + 20.0, r.bottom() - 46.0), nom, dessin::fb(15.0), p.text, r.width() - 32.0);
+            dessin::ligne(ui, pos2(r.left() + 20.0, r.bottom() - 24.0), etat, dessin::f(12.5), p.muted, r.width() - 32.0);
+            let resp = if k.is_empty() { resp } else { resp.on_hover_text(k) };
             if resp.clicked() {
                 t = Some(match cle {
                     "micro" => self.micro.basculer(),
@@ -1217,27 +1227,33 @@ impl App {
             }
         }
 
-        // sortie audio
+        // sortie audio : lignes, la sortie active en couleurs inversées
         let so = cell(0.0, 2.0, 2.0, 1.0);
         dessin::verre(ui, p, so, rad);
-        titre_tuile(ui, p, so, None, tr!("Sortie"), Onglet::Son, &self.touche(Act::SortieSuivante), &mut aller);
+        titre_tuile(ui, p, so, None, tr!("Sortie"), Onglet::Son, &mut aller);
         if self.son.sorties.is_empty() {
-            dessin::ligne(ui, pos2(so.left() + 24.0, so.top() + 70.0), tr!("Aucune sortie audio active"), dessin::f(13.0), p.muted, so.width() - 48.0);
+            dessin::ligne(ui, pos2(so.left() + 24.0, so.top() + 68.0), tr!("Aucune sortie audio active"), dessin::f(13.0), p.muted, so.width() - 48.0);
         }
-        let place = so.height() - 56.0 - 14.0;
-        let hl = (place / self.son.sorties.len().max(1) as f32 - 6.0).clamp(24.0, 40.0);
-        for (i, s) in self.son.sorties.clone().into_iter().enumerate().take(((place + 6.0) / (hl + 6.0)) as usize) {
-            let r = Rect::from_min_size(pos2(so.left() + 14.0, so.top() + 56.0 + i as f32 * (hl + 6.0)), vec2(so.width() - 28.0, hl));
+        let k = self.touche(Act::SortieSuivante);
+        for (i, s) in self.son.sorties.clone().into_iter().enumerate() {
+            let r = Rect::from_min_size(pos2(so.left() + 16.0, so.top() + 48.0 + i as f32 * 46.0), vec2(so.width() - 32.0, 40.0));
+            if r.bottom() > so.bottom() - 8.0 {
+                break;
+            }
             let resp = ui.interact(r, Id::unique(("acc.sortie", i)), Sense::click());
             let h = anim::t(ui.ctx(), resp.id.with("h"), resp.hovered());
             let (fond, c) = if s.defaut { (inv, sur_inv) } else { (neutre(h), p.text) };
-            ui.painter().rect_filled(r, CornerRadius::same(12), fond);
-            icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(17.0, 17.0)), Icon::Volume, c);
-            dessin::ligne(ui, pos2(r.left() + 44.0, r.center().y), son::model::nom_court(&s.nom), if s.defaut { dessin::fb(14.0) } else { dessin::f(14.0) }, c, r.width() - 84.0);
+            ui.painter().rect_filled(r, CornerRadius::same(14), fond);
+            let nom = son::model::nom_court(&s.nom);
+            let bas = nom.to_lowercase();
+            let ic = if ["casque", "head", "écouteur", "ecouteur", "buds", "pods"].iter().any(|m| bas.contains(m)) { Icon::Audio } else { Icon::Volume };
+            icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(17.0, 17.0)), ic, c);
+            dessin::ligne(ui, pos2(r.left() + 42.0, r.center().y), nom, if s.defaut { dessin::fb(14.0) } else { dessin::f(14.0) }, c, r.width() - 84.0);
             if s.defaut {
                 icons::paint(ui.painter(), Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), vec2(16.0, 16.0)), Icon::Check, c);
             }
-            if resp.on_hover_text(&s.nom).clicked() && !s.defaut {
+            let bulle = if k.is_empty() { s.nom.clone() } else { format!("{} · {k}", s.nom) };
+            if resp.on_hover_text(bulle).clicked() && !s.defaut {
                 t = Some(self.son.choisir_sortie(&s));
             }
         }
@@ -1245,13 +1261,13 @@ impl App {
         // affichage : la définition en grand
         let af = cell(2.0, 2.0, 2.0, 1.0);
         dessin::verre(ui, p, af, rad);
-        titre_tuile(ui, p, af, Some(Icon::Fullscreen), tr!("Affichage"), Onglet::Affichage, "", &mut aller);
+        titre_tuile(ui, p, af, Some(Icon::Fullscreen), tr!("Affichage"), Onglet::Affichage, &mut aller);
         let resume = self.affichage.resume();
         let (grand, detail) = resume.split_once(" · ").unwrap_or((if resume.is_empty() { "—" } else { &resume }, ""));
-        dessin::ligne(ui, pos2(af.left() + 24.0, af.top() + 78.0), grand, dessin::fd(28.0), p.text, af.width() - 48.0);
-        dessin::ligne(ui, pos2(af.left() + 24.0, af.top() + 110.0), detail, dessin::f(13.0), p.muted, af.width() - 48.0);
+        dessin::ligne(ui, pos2(af.left() + 24.0, af.top() + 76.0), grand, dessin::fd(28.0), p.text, af.width() - 48.0);
+        dessin::ligne(ui, pos2(af.left() + 24.0, af.top() + 108.0), detail, dessin::f(13.0), p.muted, af.width() - 48.0);
         if self.affichage.change() {
-            let b = Rect::from_min_size(pos2(af.left() + 20.0, af.bottom() - 46.0), vec2(af.width() - 40.0, 30.0));
+            let b = Rect::from_min_size(pos2(af.left() + 20.0, af.bottom() - 42.0), vec2(af.width() - 40.0, 28.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(b).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 if ui.button(tr!("Rétablir")).clicked() {
                     t = self.affichage.retablir();
@@ -1259,66 +1275,94 @@ impl App {
             });
         }
 
-        // énergie : le plan en grand, puis la mise en veille différée
+        // énergie : le plan en grand, la mise en veille prévue, puis 30 / 60 / 90 min
         let en = cell(4.0, 2.0, 2.0, 1.0);
         dessin::verre(ui, p, en, rad);
-        titre_tuile(ui, p, en, Some(Icon::Bolt), tr!("Énergie"), Onglet::Energie, "", &mut aller);
-        dessin::ligne(ui, pos2(en.left() + 24.0, en.top() + 78.0), self.energie.plan_actif().unwrap_or_else(|| "—".into()), dessin::fd(28.0), p.text, en.width() - 48.0);
+        titre_tuile(ui, p, en, Some(Icon::Bolt), tr!("Énergie"), Onglet::Energie, &mut aller);
+        dessin::ligne(ui, pos2(en.left() + 24.0, en.top() + 76.0), self.energie.plan_actif().unwrap_or_else(|| "—".into()), dessin::fd(28.0), p.text, en.width() - 48.0);
         let veille = self.energie.veille();
         if !veille.is_empty() {
-            dessin::ligne(ui, pos2(en.left() + 24.0, en.top() + 110.0), veille.join(" · "), dessin::f(13.0), p.live, en.width() - 48.0);
+            dessin::ligne(ui, pos2(en.left() + 24.0, en.top() + 108.0), veille.join(" · "), dessin::f(13.0), p.muted, en.width() - 48.0);
         }
-        let b = Rect::from_min_size(pos2(en.left() + 20.0, en.bottom() - 46.0), vec2(en.width() - 40.0, 30.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(b).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-            ui.label(egui::RichText::new(tr!("Veille dans")).size(12.5).color(p.muted));
-            for m in [30u32, 60, 90] {
-                if ui.button(tr!("{n} min", n = m)).on_hover_text(tr!("Veille dans {n} min", n = m)).clicked() {
-                    t = Some(self.energie.minuterie(m));
-                }
+        let mut x = en.left() + 24.0;
+        let y = en.bottom() - 26.0;
+        icons::paint(ui.painter(), Rect::from_center_size(pos2(x + 8.0, y), vec2(16.0, 16.0)), Icon::Sleep, p.muted);
+        x += 26.0;
+        for m in [30u32, 60, 90] {
+            let g = ui.painter().layout_no_wrap(tr!("{n} min", n = m), dessin::f(12.5), p.text);
+            let r = Rect::from_min_size(pos2(x, y - 14.0), vec2(g.size().x + 20.0, 28.0));
+            x = r.right() + 6.0;
+            let resp = ui.interact(r, Id::unique(("acc.veille", m)), Sense::click());
+            let h = anim::t(ui.ctx(), resp.id.with("h"), resp.hovered());
+            ui.painter().rect_filled(r, CornerRadius::same(10), neutre(h));
+            ui.painter().galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, p.text);
+            if resp.on_hover_text(tr!("Veille dans {n} min", n = m)).clicked() {
+                t = Some(self.energie.minuterie(m));
             }
-        });
+        }
 
-        // LED : une couleur partout, ou tout éteindre
+        // LED : barre de teinte (une couleur partout), blanc, éteindre / rallumer
         let led = cell(0.0, 3.0, 4.0, 1.0);
         dessin::verre(ui, p, led, rad);
-        titre_tuile(ui, p, led, None, tr!("LED"), Onglet::Led, &self.touche(Act::Led), &mut aller);
+        titre_tuile(ui, p, led, None, tr!("LED"), Onglet::Led, &mut aller);
         let actuelle = match &self.led.r.normal {
-            Some(led::Effet::Couleur(c)) => Some(*c),
+            Some(led::Effet::Couleur(c)) if self.led.allumees() => Some(*c),
             _ => None,
         };
-        let y = led.top() + 74.0;
-        for (i, c) in [[255, 255, 255], [255, 64, 32], [255, 150, 30], [250, 210, 40], [40, 220, 110], [30, 200, 230], [50, 90, 255], [160, 70, 255]].into_iter().enumerate() {
-            let cc = pos2(led.left() + 38.0 + i as f32 * 40.0, y);
-            let resp = ui.interact(Rect::from_center_size(cc, vec2(34.0, 34.0)), Id::unique(("acc.led", i)), Sense::click());
-            ui.painter().circle(cc, 13.0, Color32::from_rgb(c[0], c[1], c[2]), Stroke::new(1.0, p.border));
-            if actuelle == Some(c) {
-                ui.painter().circle_stroke(cc, 17.0, Stroke::new(2.0, p.text));
-            }
-            if resp.on_hover_text(tr!("Cette couleur partout")).clicked() {
-                t = Some(self.led.couleur_partout(c));
-            }
+        let bar = Rect::from_min_size(pos2(led.left() + 24.0, led.top() + 52.0), vec2((led.width() - 296.0).max(80.0), 22.0));
+        barre_teintes(ui.painter(), bar);
+        let resp = ui.interact(bar.expand2(vec2(8.0, 8.0)), Id::unique("acc.teinte"), Sense::click_and_drag()).on_hover_text(tr!("Cette couleur partout"));
+        // pendant le clic ou le glissé : le bouton suit la souris ; la couleur part au relâché
+        let main = resp.is_pointer_button_down_on() || resp.clicked() || resp.drag_stopped();
+        let souris = main.then(|| resp.interact_pointer_pos().or_else(|| ui.ctx().pointer_interact_pos())).flatten().map(|pt| ((pt.x - bar.left()) / bar.width()).clamp(0.0, 1.0));
+        if let Some(k) = souris.or_else(|| actuelle.filter(|c| *c != [255, 255, 255]).map(position_teinte)) {
+            let c = pos2(bar.left() + k * bar.width(), bar.center().y);
+            ui.painter().circle(c, 14.0, teinte(k), Stroke::new(3.0, Color32::WHITE));
+        }
+        if let Some(k) = souris.filter(|_| resp.clicked() || resp.drag_stopped()) {
+            t = Some(self.led.couleur_partout(vive(teinte(k))));
+        }
+        let cb = pos2(bar.right() + 22.0, bar.center().y);
+        let rb = ui.interact(Rect::from_center_size(cb, vec2(30.0, 30.0)), Id::unique("acc.blanc"), Sense::click());
+        ui.painter().circle(cb, 11.0, Color32::WHITE, Stroke::new(1.0, p.border));
+        if actuelle == Some([255, 255, 255]) {
+            ui.painter().circle_stroke(cb, 15.0, Stroke::new(2.0, p.text));
+        }
+        if rb.on_hover_text(tr!("Blanc partout")).clicked() {
+            t = Some(self.led.couleur_partout([255, 255, 255]));
         }
         let allume = self.led.allumees();
-        let b = Rect::from_min_size(pos2(led.left() + 38.0 + 8.0 * 40.0, y - 16.0), vec2((led.width() - 38.0 - 8.0 * 40.0 - 24.0).max(0.0), 32.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(b).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
-            if ui.add(egui::Button::new(if allume { tr!("Tout éteindre") } else { tr!("Rallumer") }).fill(neutre(0.0)).corner_radius(12).min_size(vec2(0.0, 34.0))).on_hover_text(tr!("Ctrl+Alt+L, jusqu'au prochain niveau de l'écran")).clicked() {
-                t = Some(self.led.basculer());
+        let ex = Rect::from_min_size(pos2(led.right() - 214.0, led.top() + 44.0), vec2(190.0, 38.0));
+        let re = ui.interact(ex, Id::unique("acc.eteindre"), Sense::click());
+        let h = anim::t(ui.ctx(), re.id.with("h"), re.hovered());
+        ui.painter().rect_filled(ex, CornerRadius::same(14), neutre(h));
+        let pc = pos2(ex.left() + 22.0, ex.center().y);
+        match actuelle {
+            Some([r, g, b]) => {
+                ui.painter().circle_filled(pc, 8.0, Color32::from_rgb(r, g, b));
             }
-        });
-        dessin::ligne(ui, pos2(led.left() + 24.0, led.bottom() - 26.0), self.led.resume(), dessin::f(12.5), p.muted, led.width() - 48.0);
+            None => {
+                ui.painter().circle_stroke(pc, 7.0, Stroke::new(1.5, p.muted));
+            }
+        }
+        ui.painter().text(pos2(ex.left() + 38.0, ex.center().y), Align2::LEFT_CENTER, if allume { tr!("Tout éteindre") } else { tr!("Rallumer") }, dessin::f(13.0), p.text);
+        if re.on_hover_text(tr!("Ctrl+Alt+L, jusqu'au prochain niveau de l'écran")).clicked() {
+            t = Some(self.led.basculer());
+        }
+        dessin::ligne(ui, pos2(led.left() + 24.0, led.bottom() - 26.0), self.led.noms_appareils(), dessin::f(12.5), p.muted, led.width() - 48.0);
 
         // jeu en cours et sa fiche
         let je = cell(4.0, 3.0, 2.0, 1.0);
         dessin::verre(ui, p, je, rad);
-        titre_tuile(ui, p, je, Some(Icon::Gamepad), tr!("Jeu en cours"), Onglet::Jeu, "", &mut aller);
+        titre_tuile(ui, p, je, Some(Icon::Gamepad), tr!("Jeu en cours"), Onglet::Jeu, &mut aller);
         let dernier = self.jeux.dernier.clone();
         let (nom, detail) = match self.jeux.fiche(&dernier) {
             Some(f) => (dernier.clone(), resume_fiche(f)),
             None if dernier.is_empty() => (tr!("Aucun").to_string(), tr!("Fiches par jeu : {n}", n = self.jeux.r.fiches.len())),
-            None => (dernier.clone(), tr!("pas de fiche pour cette appli").to_string()),
+            None => (dernier.clone(), tr!("sans fiche").to_string()),
         };
-        dessin::ligne(ui, pos2(je.left() + 24.0, je.top() + 74.0), nom, dessin::fd(24.0), p.text, je.width() - 48.0);
-        dessin::ligne(ui, pos2(je.left() + 24.0, je.top() + 104.0), detail, dessin::f(12.5), p.muted, je.width() - 48.0);
+        dessin::ligne(ui, pos2(je.left() + 24.0, je.top() + 70.0), nom, dessin::fd(24.0), p.text, je.width() - 48.0);
+        dessin::ligne(ui, pos2(je.left() + 24.0, je.top() + 98.0), detail, dessin::f(12.5), p.muted, je.width() - 48.0);
 
         if let Some(t) = t.filter(|t| !t.is_empty()) {
             avis::info(t);
@@ -1356,13 +1400,12 @@ impl App {
         });
         dessin::section(ui, |ui| {
             socle::ui::section_header(ui, pal, tr!("RACCOURCIS GLOBAUX"));
-            ui.label(egui::RichText::new(tr!("Exemples : Ctrl+Alt+S, Ctrl+Maj+F5. Laisser vide pour désactiver.")).size(12.0).color(pal.muted));
             self.touches.resize(self.r.raccourcis.len(), String::new());
             let mut change = false;
             egui::Grid::new("raccourcis").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
                 for (i, (a, t)) in self.r.raccourcis.iter_mut().enumerate() {
                     ui.label(a.nom());
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.touches[i]).desired_width(160.0));
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.touches[i]).desired_width(160.0)).on_hover_text(tr!("Ex. Ctrl+Alt+S, Ctrl+Maj+F5 ; vide : désactivé"));
                     if r.lost_focus() && self.touches[i] != *t {
                         match raccourcis::parse(&self.touches[i]) {
                             Some(_) => {
@@ -1388,23 +1431,98 @@ impl App {
     }
 }
 
-/// Titre d'une tuile de l'accueil (un clic ouvre l'onglet), icône d'accent devant, raccourci
-/// ou indication à droite.
-#[allow(clippy::too_many_arguments)]
-fn titre_tuile(ui: &mut Ui, p: &Colors, r: Rect, icone: Option<Icon>, titre: &str, o: Onglet, droite: &str, aller: &mut Option<Onglet>) {
-    let y = r.top() + 30.0;
-    let mut x = r.left() + 24.0;
-    if let Some(i) = icone {
-        icons::paint(ui.painter(), Rect::from_center_size(pos2(x + 9.0, y), vec2(18.0, 18.0)), i, p.accent);
-        x += 28.0;
-    }
+/// Titre d'une tuile de l'accueil (un clic ouvre l'onglet), icône d'accent devant (maquette B :
+/// texte seul à 24 / 26, icône à 30 / 28 puis texte à 48 / 28).
+fn titre_tuile(ui: &mut Ui, p: &Colors, r: Rect, icone: Option<Icon>, titre: &str, o: Onglet, aller: &mut Option<Onglet>) {
+    let (x, y) = match icone {
+        Some(i) => {
+            icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 30.0, r.top() + 28.0), vec2(18.0, 18.0)), i, p.accent);
+            (r.left() + 48.0, r.top() + 28.0)
+        }
+        None => (r.left() + 24.0, r.top() + 26.0),
+    };
     let t = dessin::ligne(ui, pos2(x, y), titre, dessin::fb(15.0), p.text, r.right() - x - 24.0);
     if ui.interact(t, Id::unique(("tuile", titre)), Sense::click()).on_hover_text(tr!("Ouvrir l'onglet")).clicked() {
         *aller = Some(o);
     }
-    if !droite.is_empty() {
-        ui.painter().text(pos2(r.right() - 24.0, y), Align2::RIGHT_CENTER, droite, dessin::f(12.0), p.muted);
+}
+
+/// Teintes de la barre des LED (maquette B), de gauche à droite.
+const TEINTES: [u32; 7] = [0xFF5A5A, 0xF5C84C, 0x3EE6A8, 0x4FD1E8, 0x8C9BFF, 0xC97CF0, 0xFF6B9A];
+
+/// Couleur de la barre à la position `k` (0 à 1).
+fn teinte(k: f32) -> Color32 {
+    let x = k.clamp(0.0, 1.0) * (TEINTES.len() - 1) as f32;
+    let i = (x as usize).min(TEINTES.len() - 2);
+    theme::blend(theme::hex(TEINTES[i]), theme::hex(TEINTES[i + 1]), x - i as f32)
+}
+
+/// Teinte de 0 à 360 d'une couleur (None si elle est grise).
+fn hue(r: f32, g: f32, b: f32) -> Option<f32> {
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let d = max - min;
+    if d < 1e-3 {
+        return None;
     }
+    let h = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+    Some(h * 60.0)
+}
+
+/// La couleur envoyée aux LED : la teinte de la barre, saturée et à pleine intensité.
+fn vive(c: Color32) -> [u8; 3] {
+    let Some(h) = hue(c.r() as f32, c.g() as f32, c.b() as f32) else { return [255, 255, 255] };
+    let x = 1.0 - ((h / 60.0) % 2.0 - 1.0).abs();
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    [(r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8]
+}
+
+/// Position sur la barre de la teinte la plus proche d'une couleur des LED.
+fn position_teinte(c: [u8; 3]) -> f32 {
+    let Some(h) = hue(c[0] as f32, c[1] as f32, c[2] as f32) else { return 0.0 };
+    let ecart = |k: f32| {
+        let t = teinte(k);
+        let d = (hue(t.r() as f32, t.g() as f32, t.b() as f32).unwrap_or(0.0) - h).abs();
+        d.min(360.0 - d)
+    };
+    (0..=120).map(|i| i as f32 / 120.0).min_by(|a, b| ecart(*a).total_cmp(&ecart(*b))).unwrap_or(0.0)
+}
+
+/// Barre de teinte arrondie, peinte en maillage (couleurs aux sommets) : ni texture, ni cache.
+fn barre_teintes(p: &egui::Painter, r: Rect) {
+    let mut m = egui::Mesh::default();
+    let rayon = r.height() / 2.0;
+    let n = 96;
+    for i in 0..=n {
+        let x = r.left() + r.width() * i as f32 / n as f32;
+        // demi-hauteur du rectangle arrondi à cette abscisse
+        let d = (r.left() + rayon - x).max(x - (r.right() - rayon)).max(0.0);
+        let dy = (rayon * rayon - d * d).max(0.0).sqrt();
+        let c = teinte((x - r.left()) / r.width());
+        m.colored_vertex(pos2(x, r.center().y - dy), c);
+        m.colored_vertex(pos2(x, r.center().y + dy), c);
+        if i > 0 {
+            let k = 2 * i as u32;
+            m.add_triangle(k - 2, k - 1, k);
+            m.add_triangle(k - 1, k + 1, k);
+        }
+    }
+    p.add(m);
+}
+
+/// Heure locale : heures, minutes, secondes, millisecondes.
+fn heure_locale() -> (u16, u16, u16, u16) {
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut t = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    let t: windows_sys::Win32::Foundation::SYSTEMTIME = t;
+    (t.wHour, t.wMinute, t.wSecond.min(59), t.wMilliseconds.min(999))
 }
 
 /// « écran Soir · 1920 × 1080 · HUD toujours » : ce que change une fiche par jeu.
@@ -1450,6 +1568,16 @@ mod tests {
     fn app() -> App {
         crate::essai::dossier("app");
         App::new(&egui::Context::default(), true)
+    }
+
+    #[test]
+    fn barre_des_led() {
+        // la teinte de la barre part saturée vers les LED, et la couleur revient au même endroit
+        assert_eq!(vive(teinte(0.0)), [255, 0, 0]);
+        assert_eq!(vive(Color32::WHITE), [255, 255, 255]);
+        assert!(position_teinte([255, 0, 0]) < 0.02);
+        let k = position_teinte(vive(teinte(0.5)));
+        assert!((k - 0.5).abs() < 0.05, "{k}");
     }
 
     #[test]

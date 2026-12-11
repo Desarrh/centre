@@ -192,7 +192,6 @@ impl Module {
     pub fn ui(&mut self, ui: &mut egui::Ui, pal: &Colors, niveaux: &[String], modes: &[String], plans: &[String]) -> bool {
         let mut sale = false;
         let mut suppr = None;
-        ui.label(egui::RichText::new(tr!("Ce qui change quand le jeu passe au premier plan, et revient ensuite. Volumes : « discord 80, valorant 60 ».")).size(12.0).color(pal.muted));
         for (i, f) in self.r.fiches.iter_mut().enumerate() {
             let titre = if f.exe.is_empty() { tr!("Nouveau jeu").to_string() } else { f.exe.clone() };
             egui::CollapsingHeader::new(egui::RichText::new(titre).size(13.5)).id_salt(("fiche", i)).show(ui, |ui| {

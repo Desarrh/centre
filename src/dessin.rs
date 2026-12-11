@@ -1,6 +1,8 @@
-//! Habillage du Centre (socle v0.2.1), d'après la maquette B : colonne d'onglets en verre, et
-//! sur l'Accueil des tuiles de verre séparées qui flottent sur le fond d'image ; les autres
-//! onglets dans un panneau de verre, sections en aplat séparées par des filets fins.
+//! Habillage du Centre (socle v0.2.2), d'après la maquette B (tuiles) avec la colonne de la
+//! maquette A : colonne d'onglets en verre, et sur l'Accueil des tuiles de verre séparées qui
+//! flottent sur le fond d'image ; les autres onglets dans un panneau de verre, sections en aplat
+//! séparées par des filets fins. Les nombres (points) sont ceux du code des maquettes, rendues
+//! au zoom [`ZOOM`].
 //! L'app pose l'état de l'habillage dans la mémoire d'egui à chaque image ([`style`]).
 
 use egui::{Color32, CornerRadius, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -8,8 +10,13 @@ use socle::icons::{self, Icon};
 use socle::theme::{self, Palette};
 use std::ops::RangeInclusive;
 
-/// Arrondi des surfaces de verre (celui de l'identité du Centre).
+/// Zoom de l'interface : celui des maquettes (1,25), d'où une fenêtre de 1600 × 1000 pixels
+/// qui contient 1280 × 800 points.
+pub const ZOOM: f32 = 1.25;
+/// Arrondi de la colonne et du panneau (maquette A).
 pub const ARRONDI: f32 = 20.0;
+/// Arrondi des tuiles de l'accueil (maquette B).
+pub const TUILE: f32 = 26.0;
 
 /// Ce que le dessin a besoin de savoir de l'habillage, pour l'image en cours.
 #[derive(Clone, Copy, Default)]
@@ -34,11 +41,11 @@ fn pal(ui: &Ui) -> Palette {
 pub fn f(t: f32) -> FontId {
     FontId::proportional(t)
 }
-/// Titres de section et valeurs clés : la famille « affiche » (Segoe UI Black, déjà chargée
-/// pour les titres), plutôt que Segoe UI Bold (+1 Mo de RAM).
+/// Titres et éléments choisis : Segoe UI Bold, comme les maquettes.
 pub fn fb(t: f32) -> FontId {
-    FontId::new(t, theme::display())
+    FontId::new(t, theme::bold())
 }
+/// Valeurs clés : Segoe UI Black.
 pub fn fd(t: f32) -> FontId {
     FontId::new(t, theme::display())
 }
@@ -102,7 +109,7 @@ pub fn curseur_vertical(ui: &mut Ui, id: Id, r: Rect, v: &mut f32, plage: RangeI
         ui.painter().rect_filled(Rect::from_min_max(pos2(r.left(), r.bottom() - h), r.max), CornerRadius::same(k.min(h / 2.0) as u8), plein);
     }
     let c = if h >= 44.0 { c_icone } else { p.text };
-    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.bottom() - 24.0), vec2(22.0, 22.0)), icone, c);
+    icons::paint(ui.painter(), Rect::from_center_size(pos2(r.center().x, r.bottom() - 28.0), vec2(24.0, 24.0)), icone, c);
     if resp.has_focus() {
         ui.painter().rect_stroke(r.expand(3.0), rayon, Stroke::new(1.5, p.accent), StrokeKind::Outside);
     }
@@ -110,9 +117,9 @@ pub fn curseur_vertical(ui: &mut Ui, id: Id, r: Rect, v: &mut f32, plage: RangeI
 }
 
 /// Bouton rond (scènes, bascules) : plein d'accent quand il est actif, sans halo.
-pub fn rond(ui: &Ui, c: egui::Pos2, rayon: f32, fond: Color32, icone: Icon, c_icone: Color32) {
+pub fn rond(ui: &Ui, c: egui::Pos2, rayon: f32, fond: Color32, icone: Icon, taille: f32, c_icone: Color32) {
     ui.painter().circle_filled(c, rayon, fond);
-    icons::paint(ui.painter(), Rect::from_center_size(c, vec2(rayon * 0.8, rayon * 0.8)), icone, c_icone);
+    icons::paint(ui.painter(), Rect::from_center_size(c, vec2(taille, taille)), icone, c_icone);
 }
 
 /// Filet horizontal fin sur toute la largeur.

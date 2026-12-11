@@ -174,7 +174,6 @@ impl Module {
                     ui.label(egui::RichText::new(tr!("Mise en veille")).color(pal.muted));
                     ui.horizontal(|ui| {
                         sale |= ui.add(egui::DragValue::new(&mut s.minuterie).range(0..=600).suffix(" min")).changed();
-                        ui.label(egui::RichText::new(tr!("(0 : désactivée)")).color(pal.muted).size(12.0));
                     });
                     ui.end_row();
                     sale |= champ_led(ui, pal, &mut s.led);

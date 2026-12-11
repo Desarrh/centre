@@ -487,7 +487,7 @@ impl Module {
         if plans.is_empty() {
             ui.label(RichText::new(tr!("Aucun plan d'alimentation trouvé")).color(pal.muted));
         }
-        if self.avant.is_some() && ui.button(tr!("Rétablir le plan d'avant")).clicked() {
+        if self.avant.is_some() && ui.button(tr!("Rétablir")).on_hover_text(tr!("Rétablir le plan d'avant")).clicked() {
             act.push(Action::Retablir);
         }
 
@@ -495,7 +495,7 @@ impl Module {
         socle::ui::section_header(ui, pal, tr!("MISE EN VEILLE"));
         ui.horizontal(|ui| {
             for m in [30, 60, 90] {
-                if ui.button(tr!("Veille dans {n} min", n = m)).clicked() {
+                if ui.button(tr!("{n} min", n = m)).on_hover_text(tr!("Veille dans {n} min", n = m)).clicked() {
                     act.push(Action::Dans(m));
                 }
             }
@@ -506,7 +506,7 @@ impl Module {
             if ui.button(tr!("Programmer")).clicked() {
                 act.push(Action::A);
             }
-            if ui.button(tr!("À la fin de la vidéo")).clicked() {
+            if ui.button(tr!("Fin de la vidéo")).clicked() {
                 act.push(Action::Video);
             }
         });
@@ -528,10 +528,9 @@ impl Module {
 
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("ANTI-VEILLE"));
-        ui.label(RichText::new(tr!("Empêche Windows de se mettre en veille.")).size(12.0).color(pal.muted));
         ui.horizontal(|ui| {
             ui.add(egui::DragValue::new(&mut self.r.cafe_min).range(1..=1440).suffix(" min"));
-            if ui.button(tr!("Démarrer")).clicked() {
+            if ui.button(tr!("Démarrer")).on_hover_text(tr!("Empêche la mise en veille")).clicked() {
                 act.push(Action::Cafe(Some(self.r.cafe_min)));
             }
             if ui.button(tr!("Jusqu'à l'arrêt")).clicked() {
@@ -539,13 +538,13 @@ impl Module {
             }
         });
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr!("Tant que ce programme tourne")).color(pal.muted));
+            ui.label(RichText::new(tr!("Tant que")).color(pal.muted)).on_hover_text(tr!("Anti-veille tant que ce programme tourne"));
             ui.add(egui::TextEdit::singleline(&mut self.r.exe).desired_width(160.0).hint_text("jeu.exe"));
             if ui.button(tr!("Surveiller")).clicked() {
                 act.push(Action::CafeExe);
             }
         });
-        ui.checkbox(&mut self.r.ecran, tr!("Garder aussi l'écran allumé"));
+        ui.checkbox(&mut self.r.ecran, tr!("Écran allumé aussi"));
         let etat = match &self.cafe {
             Cafe::Non => None,
             Cafe::Jusque(fin) => Some(tr!("Anti-veille active, encore {r}", r = duree(fin.saturating_duration_since(now)))),

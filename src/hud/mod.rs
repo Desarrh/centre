@@ -85,7 +85,6 @@ impl Module {
         if mode != avant {
             self.forcer(match mode { 1 => Some(true), 2 => Some(false), _ => None });
         }
-        ui.label(RichText::new(tr!("Automatique : le HUD apparaît sur les jeux et se masque ailleurs.")).color(pal.muted).size(12.5));
         ui.add_space(4.0);
 
         let r = &mut self.r;
@@ -127,15 +126,15 @@ impl Module {
             ui.label(tr!("Hôte du ping"));
             s |= ui.add(egui::TextEdit::singleline(&mut r.hote_ping).desired_width(180.0)).changed();
         });
-        s |= ui.checkbox(&mut r.plein_ecran, tr!("Aussi sur tout exe en plein écran fenêtré")).changed();
+        s |= ui.checkbox(&mut r.plein_ecran, tr!("Plein écran fenêtré")).on_hover_text(tr!("Aussi sur tout exe en plein écran fenêtré")).changed();
 
         ui.add_space(4.0);
-        ui.label(RichText::new(tr!("Jamais afficher sur (un exe par ligne)")).color(pal.muted).size(12.5));
+        ui.label(RichText::new(tr!("Jamais sur")).color(pal.muted).size(12.5)).on_hover_text(tr!("Un exe par ligne"));
         if ui.add(egui::TextEdit::multiline(&mut self.txt_exclus).desired_rows(4).desired_width(260.0)).changed() {
             r.exclus = lignes(&self.txt_exclus);
             s = true;
         }
-        ui.label(RichText::new(tr!("Toujours afficher sur (un exe par ligne)")).color(pal.muted).size(12.5));
+        ui.label(RichText::new(tr!("Toujours sur")).color(pal.muted).size(12.5)).on_hover_text(tr!("Un exe par ligne"));
         if ui.add(egui::TextEdit::multiline(&mut self.txt_jeux).desired_rows(2).desired_width(260.0)).changed() {
             r.jeux = lignes(&self.txt_jeux);
             s = true;
@@ -144,7 +143,7 @@ impl Module {
 
         // Indication discrète : sans droits, pas d'images par seconde.
         let info = match etw::etat() {
-            etw::Etat::Refuse => Some(tr!("Images par seconde indisponibles : droits administrateur ou groupe « Utilisateurs du journal de performances » requis.").to_string()),
+            etw::Etat::Refuse => Some(tr!("Images par seconde : droits insuffisants").to_string()),
             etw::Etat::Erreur(c) => Some(tr!("Images par seconde indisponibles (ETW, erreur {c}).", c = c)),
             _ => None,
         };

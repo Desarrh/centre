@@ -310,7 +310,7 @@ impl Module {
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("FAVORIS"));
         if self.r.favoris.is_empty() {
-            ui.label(RichText::new(tr!("Aucun favori : ajoute le mode actuel pour y passer en un clic.")).color(pal.muted));
+            ui.label(RichText::new(tr!("Aucun favori")).color(pal.muted));
         }
         for (i, f) in self.r.favoris.iter().enumerate() {
             let Some(m) = analyser(f) else { continue };
@@ -323,7 +323,7 @@ impl Module {
                 }
             });
         }
-        if actuel.is_some_and(|m| !self.r.favoris.contains(&code(m))) && ui.button(tr!("Ajouter le mode actuel aux favoris")).clicked() {
+        if actuel.is_some_and(|m| !self.r.favoris.contains(&code(m))) && ui.button(tr!("+ Favori")).on_hover_text(tr!("Ajouter le mode actuel aux favoris")).clicked() {
             act.push(Action::Ajouter);
         }
         ui.add_space(12.0);

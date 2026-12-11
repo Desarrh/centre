@@ -374,11 +374,11 @@ impl Module {
         };
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("JE REVIENS"));
-        sale |= ui.checkbox(&mut r.absent, tr!("Quand je quitte le PC (verrouillage ou inactivité), mettre en pause et baisser")).changed();
+        sale |= ui.checkbox(&mut r.absent, tr!("Actif")).on_hover_text(tr!("Quand je quitte le PC (verrouillage ou inactivité), mettre en pause et baisser")).changed();
         ui.horizontal(|ui| {
             ui.label(tr!("Absent après"));
             sale |= ui.add(egui::DragValue::new(&mut r.inactivite_min).range(1..=120).suffix(" min")).changed();
-            ui.label(tr!("sans clavier ni souris ; écran éteint après"));
+            ui.label(tr!("Écran éteint après"));
             sale |= ui.add(egui::DragValue::new(&mut r.ecran_min).range(0..=120).suffix(" min")).changed();
         });
         ui.horizontal_wrapped(|ui| {
@@ -386,22 +386,20 @@ impl Module {
             sale |= ui.checkbox(&mut r.absent_led, tr!("LED tamisées")).changed();
             sale |= ui.checkbox(&mut r.absent_micro, tr!("Micro coupé")).changed();
         });
-        ui.label(muet(tr!("Jamais pendant un jeu ou une vidéo en plein écran. Au retour, tout reprend ; la lecture ne repart que si le Centre l'avait mise en pause.")));
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("CALCUL D'IA"));
-        sale |= ui.checkbox(&mut r.ia_auto, tr!("Scène IA automatique quand je suis absent et qu'une IA charge le GPU")).changed();
+        sale |= ui.checkbox(&mut r.ia_auto, tr!("Automatique")).on_hover_text(tr!("Scène IA automatique quand je suis absent et qu'une IA charge le GPU")).changed();
         ui.horizontal(|ui| {
             ui.label(tr!("Seuil"));
             sale |= ui.add(egui::DragValue::new(&mut r.ia_seuil).range(5..=100).suffix(" %")).changed();
         });
-        ui.label(muet(tr!("Programmes d'IA (priorité au-dessus de la normale) :")));
+        ui.label(muet(tr!("Programmes d'IA"))).on_hover_text(tr!("Priorité au-dessus de la normale"));
         sale |= liste(ui, &mut r.ia_exes, "ia-exes");
-        ui.label(muet(tr!("Applis passées en priorité basse pendant le calcul :")));
+        ui.label(muet(tr!("Priorité basse"))).on_hover_text(tr!("Applis passées en priorité basse pendant le calcul"));
         sale |= liste(ui, &mut r.ia_basses, "ia-basses");
-        ui.label(muet(tr!("Limites de puissance et fréquences du GPU : jamais touchées.")));
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("RITUEL DU SOIR"));
-        sale |= ui.checkbox(&mut r.soir, tr!("Me rappeler l'heure à partir de l'heure du coucher")).changed();
+        sale |= ui.checkbox(&mut r.soir, tr!("Rappels")).on_hover_text(tr!("Me rappeler l'heure à partir de l'heure du coucher")).changed();
         egui::Grid::new("soir").num_columns(3).spacing([12.0, 6.0]).show(ui, |ui| {
             ui.label("");
             ui.label(egui::RichText::new(tr!("Semaine")).color(pal.muted));

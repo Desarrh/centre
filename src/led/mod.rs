@@ -329,6 +329,23 @@ impl Module {
         }
     }
 
+    /// « Mémoire ×4 · Carte graphique · Carte mère » : les appareils trouvés, par genre.
+    pub fn noms_appareils(&self) -> String {
+        let etat = self.etat();
+        let mut v: Vec<(&str, usize)> = vec![];
+        for a in &etat.appareils {
+            let g = genre(a.genre);
+            match v.iter_mut().find(|(n, _)| *n == g) {
+                Some(x) => x.1 += 1,
+                None => v.push((g, 1)),
+            }
+        }
+        if v.is_empty() {
+            return etat.message;
+        }
+        v.iter().map(|(g, n)| if *n > 1 { format!("{g} ×{n}") } else { g.to_string() }).collect::<Vec<_>>().join(" · ")
+    }
+
     // --- onglet -----------------------------------------------------------------------------
 
     pub fn ui(&mut self, ui: &mut egui::Ui, pal: &Colors, niveaux: &[String]) {
@@ -342,7 +359,7 @@ impl Module {
             let n = etat.appareils.len();
             let t = if etat.connecte || n > 0 { tr!("{n} appareils trouvés", n = n) } else { etat.message.clone() };
             ui.label(egui::RichText::new(t).color(if etat.connecte { pal.live } else { pal.muted }));
-            if ui.small_button(tr!("Relire")).on_hover_text(tr!("Demander de nouveau la liste à OpenRGB et à Windows")).clicked() {
+            if socle::icons::button(ui, socle::icons::Icon::Refresh, 24.0, socle::icons::Look::tool(pal), tr!("Demander de nouveau la liste à OpenRGB et à Windows")).clicked() {
                 if let Some(l) = &self.lien {
                     l.relire();
                 }
@@ -350,8 +367,8 @@ impl Module {
         });
         let (e, pourquoi) = self.effectif();
         ui.label(muet(match &e {
-            None => tr!("Maintenant : laissées à OpenRGB").into(),
-            Some(e) => tr!("Maintenant : {e} ({p})", e = e.nom(), p = pourquoi),
+            None => tr!("Laissées à OpenRGB").into(),
+            Some(e) => format!("{} ({pourquoi})", e.nom()),
         }));
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
@@ -403,7 +420,7 @@ impl Module {
                             sale = true;
                         }
                         if n == 0 {
-                            ui.label(muet(tr!("Rien n'est branché ? Essayez 8, 16, 32…").into()));
+                            ui.label(muet(tr!("8, 16, 32…").into())).on_hover_text(tr!("Rien n'est branché ? Essayez 8, 16, 32…"));
                         }
                     });
                 }
@@ -446,7 +463,6 @@ impl Module {
         }
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("AVEC L'ÉCRAN"));
-        ui.label(muet(tr!("Ce que deviennent les LED à chaque niveau de l'écran (au niveau suivant, le raccourci est oublié).").into()));
         egui::Grid::new("led-ecran").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
             for n in niveaux {
                 ui.label(crate::ecran::panneau::nom_niveau(n));
@@ -468,13 +484,13 @@ impl Module {
         });
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("MOTEUR"));
-        if ui.checkbox(&mut self.r.windows, tr!("Éclairage dynamique de Windows (claviers et souris qu'OpenRGB ne voit pas)")).on_hover_text(tr!("Windows ne donne la main qu'à l'appli au premier plan, ou à celle choisie dans Paramètres > Personnalisation > Éclairage dynamique. Pris en compte au prochain lancement.")).changed() {
+        if ui.checkbox(&mut self.r.windows, tr!("Éclairage dynamique de Windows")).on_hover_text(tr!("Claviers et souris qu'OpenRGB ne voit pas. Windows ne donne la main qu'à l'appli au premier plan, ou à celle choisie dans Paramètres > Personnalisation > Éclairage dynamique. Pris en compte au prochain lancement.")).changed() {
             sale = true;
         }
-        if ui.checkbox(&mut self.r.pompe, tr!("Watercooling AORUS WATERFORCE X (pilote du Centre ; ses ventilateurs suivent la pompe)")).on_hover_text(tr!("Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement.")).changed() {
+        if ui.checkbox(&mut self.r.pompe, tr!("AORUS WATERFORCE X")).on_hover_text(tr!("Watercooling, pilote du Centre ; ses ventilateurs suivent la pompe. Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement.")).changed() {
             sale = true;
         }
-        ui.label(muet(tr!("OpenRGB : serveur SDK 127.0.0.1:{p}, lancé si besoin par la tâche « {t} ».", p = self.r.port, t = self.r.tache)));
+        ui.label(muet(tr!("OpenRGB 127.0.0.1:{p} · tâche « {t} »", p = self.r.port, t = self.r.tache)));
         if let Some(n) = normal {
             self.normal(n);
         }

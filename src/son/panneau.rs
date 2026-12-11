@@ -298,13 +298,12 @@ impl Module {
         });
         crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("BASCULE AUTOMATIQUE"));
-        ui.label(egui::RichText::new(tr!("Quand la sortie prioritaire (ex. casque) est branchée, le son passe dessus ; débranchée, il revient sur la sortie de repli.")).size(12.0).color(pal.muted));
         let noms: Vec<String> = self.sorties.iter().map(|s| nom_court(&s.nom).to_string()).collect();
         let r = &mut self.moteur.reglages;
         let mut change = false;
         ui.horizontal(|ui| {
             for (lbl, champ, id) in [(tr!("Prioritaire"), &mut r.prioritaire, "prio"), (tr!("Repli"), &mut r.repli, "repli")] {
-                ui.label(egui::RichText::new(lbl).color(pal.muted));
+                ui.label(egui::RichText::new(lbl).color(pal.muted)).on_hover_text(tr!("Prioritaire branchée : le son passe dessus ; sinon, repli"));
                 egui::ComboBox::from_id_salt(id).width(200.0).selected_text(if champ.is_empty() { tr!("Aucune") } else { champ.as_str() }).show_ui(ui, |ui| {
                     change |= ui.selectable_value(champ, String::new(), tr!("Aucune")).changed();
                     for n in &noms {

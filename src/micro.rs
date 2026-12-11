@@ -440,7 +440,7 @@ impl Module {
         let largeur = ui.available_width().min(720.0);
 
         crate::dessin::section(ui, |ui| {
-        let (texte, fond) = if self.coupe { (tr!("Rétablir le micro"), Color32::from_rgb(0xE5, 0x3B, 0x3B)) } else { (tr!("Couper le micro"), pal.soft) };
+        let (texte, fond) = if self.coupe { (tr!("Rétablir"), Color32::from_rgb(0xE5, 0x3B, 0x3B)) } else { (tr!("Couper"), pal.soft) };
         let couleur = if self.coupe { Color32::WHITE } else { pal.text };
         if ui.add_sized([largeur, 56.0], Button::new(RichText::new(texte).size(18.0).color(couleur)).fill(fond)).clicked() {
             let t = self.basculer();
@@ -465,7 +465,6 @@ impl Module {
         let mut change = false;
         crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("VOYANT"));
-        ui.label(RichText::new(tr!("Un badge rouge reste affiché dans un coin de l'écran tant que le micro est coupé.")).size(12.0).color(pal.muted));
         let mut v = usize::from(!self.r.voyant);
         if socle::ui::segmented(ui, pal, &mut v, &[(None, tr!("Affiché")), (None, tr!("Masqué"))]) {
             self.r.voyant = v == 0;
@@ -479,11 +478,10 @@ impl Module {
         });
         crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("MAINTENIR POUR PARLER"));
-        ui.label(RichText::new(tr!("Quand le micro est coupé, il est rétabli tant que tu tiens cette touche (ex. Souris5, F13, VerrMaj). Laisse vide pour désactiver.")).size(12.0).color(pal.muted));
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr!("Touche")).color(pal.muted));
             let avant = self.touche_parler();
-            if ui.add(egui::TextEdit::singleline(&mut self.r.touche_parler).desired_width(140.0)).changed() {
+            if ui.add(egui::TextEdit::singleline(&mut self.r.touche_parler).desired_width(140.0).hint_text("Souris5")).on_hover_text(tr!("Micro coupé : rétabli tant que la touche est tenue (Souris5, F13, VerrMaj…). Vide : désactivé")).changed() {
                 change = true;
                 if self.touche_parler() != avant && !self.test {
                     tray::set_parler(self.touche_parler());

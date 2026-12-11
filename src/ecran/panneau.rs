@@ -451,8 +451,6 @@ impl Module {
         let largeur = ui.available_width().min(720.0);
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let base = self.base();
-        let resume = self.resume();
-        ui.label(egui::RichText::new(resume).size(15.0).color(pal.text));
         // niveaux : clic = choisir, survol = aperçu
         let mut survol = None;
         ui.horizontal(|ui| {
@@ -474,7 +472,7 @@ impl Module {
         // curseur unique
         let mut p = base.position(self.orig) as f32;
         let r = crate::dessin::curseur(ui, &mut p, 3.0..=200.0, largeur);
-        ui.label(egui::RichText::new(texte_position(p as u8)).size(12.5).color(pal.muted));
+        ui.label(egui::RichText::new(if p > 100.0 { tr!("Rétroéclairage {p} %", p = p as u8 - 100) } else { tr!("Luminosité {p} %", p = p as u8) }).size(12.5).color(pal.muted));
         if r.changed() {
             act.push(Act::Choisir(base.avec_position(p as u8, self.orig)));
         }
@@ -491,7 +489,7 @@ impl Module {
             }
         });
         ui.horizontal(|ui| {
-            if ui.button(tr!("Encore 15 min")).on_hover_text(tr!("Retarde la prochaine bascule automatique")).clicked() {
+            if ui.button(tr!("+15 min")).on_hover_text(tr!("Retarde la prochaine bascule automatique")).clicked() {
                 act.push(Act::Cmd(Cmd::Report));
             }
             if ui.button(tr!("Pause 1 min")).on_hover_text(tr!("Couleurs normales une minute, pour juger une image")).clicked() {
@@ -545,7 +543,7 @@ impl Module {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(tr!("Transition")).color(pal.muted));
             sale |= ui.add(egui::DragValue::new(&mut a.transition_min).range(0..=120).suffix(" min")).changed();
-            sale |= ui.checkbox(&mut a.tardif, tr!("Encore plus sombre après minuit")).changed();
+            sale |= ui.checkbox(&mut a.tardif, tr!("Après minuit")).on_hover_text(tr!("Encore plus sombre après minuit")).changed();
         });
         socle::ui::section_header(ui, pal, tr!("NIVEAUX"));
         for n in self.r.niveaux.iter_mut().skip(1) {
@@ -559,7 +557,6 @@ impl Module {
                 ui.label(egui::RichText::new(format!("{:.0} %", l)).color(pal.muted));
             });
         }
-        ui.label(egui::RichText::new(tr!("Réglages par jeu : onglet Jeu.")).size(12.0).color(pal.muted));
         if sale {
             act.push(Act::Sale);
         }

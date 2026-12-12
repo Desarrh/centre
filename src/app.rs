@@ -4,7 +4,7 @@
 
 use crate::raccourcis::{self, Act};
 use crate::{affichage, avis, dessin, ecran, energie, hud, jeux, led, micro, presence, rappel, scenes, son, tray};
-use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use socle::icons::{self, Icon, Look};
 use socle::theme::{self, Habillage, ModeTheme, Palette as Colors, anim, identite};
@@ -148,8 +148,12 @@ pub struct App {
     aide: bool,
     maj: Option<socle::update::Release>,
     maj_rx: Option<std::sync::mpsc::Receiver<Option<socle::update::Release>>>,
-    /// édition des raccourcis (texte en cours)
-    touches: Vec<String>,
+    /// raccourcis globaux suspendus pendant la saisie d'un raccourci
+    suspendus: bool,
+    /// saisie d'un raccourci à abandonner (panneau caché pendant la saisie)
+    fin_saisie: bool,
+    /// captures de test : défilement imposé de l'onglet
+    pub defiler: Option<f32>,
     pub visible: bool,
     tip: String,
     a_retablir: serde_json::Value,
@@ -177,6 +181,8 @@ impl App {
         crate::journal::cause(tr!("démarrage du Centre"));
         let mut r: Reglages = crate::stockage::charger("centre");
         raccourcis::completer(&mut r.raccourcis);
+        // anciens raccourcis tapés à la main (≤ 0.7.0) : écrits comme l'éditeur du socle
+        let ecrits = raccourcis::convertir(&mut r.raccourcis);
         // tests : toujours en français (les textes attendus sont les clés)
         socle::i18n::init(&crate::LANGUES, if cfg!(test) { "fr" } else { &r.langue });
         theme::install_fonts_with(ctx, theme::FontOptions { bold: true, ..Default::default() });
@@ -185,10 +191,15 @@ impl App {
         // la mise en page de la maquette fait foi : pas de zoom Ctrl+Plus / Ctrl+Moins / Ctrl+0
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let converti = r.convertir_theme();
+        // avant l'habillage : la densité choisie part de ces espacements
+        dessin::espacements(ctx);
+        // polices installées avant l'habillage, jamais après (taille et police choisies)
         let mut hab = Habillage::new(ctx, identite::CENTRE, r.apparence.clone(), theme::system_dark(ctx));
         if test {
-            // règle n° 0 : jamais le cache des fonds de la vraie appli
+            // règle n° 0 : jamais le cache des fonds, les thèmes ni le niveau d'écran de la vraie appli
             hab.set_dossier_cache("CentreTest");
+            hab.set_dossier_socle(crate::stockage::dossier().join("Socle"));
+            hab.set_fichier_centre(ecran::model::fichier_niveau());
         }
         let pal = *hab.palette();
         // règle n° 0 : en mode test, jamais le vrai écran ni le vrai son
@@ -217,10 +228,12 @@ impl App {
             scenes: scenes::Module::new(),
             jeux: jeux::Module::new(),
             led: led::Module::new(test),
-            touches: r.raccourcis.iter().map(|(_, t)| t.clone()).collect(),
+            suspendus: false,
+            fin_saisie: false,
+            defiler: None,
             r,
             hab,
-            sale: converti,
+            sale: converti || ecrits,
             pal,
             toasts: Default::default(),
             out: Out::default(),
@@ -676,6 +689,11 @@ impl App {
     }
 
     pub fn on_hide(&mut self) {
+        if self.suspendus {
+            self.suspendus = false;
+            self.fin_saisie = true;
+            self.enregistrer_raccourcis();
+        }
         self.flush();
     }
 
@@ -910,7 +928,8 @@ impl App {
         let ctx = ui.ctx().clone();
         self.hab.debut(&ctx);
         self.pal = *self.hab.palette();
-        dessin::style(&ctx, &self.pal, self.hab.avec_image(), self.hab.sombre());
+        let e = dessin::Etat { image: self.hab.avec_image(), sombre: self.hab.sombre(), pal: Some(self.pal), arrondi: self.hab.arrondi() as f32, densite: self.hab.densite(), texte: self.hab.apparence.taille_texte };
+        dessin::style(&ctx, e);
         if let Some(r) = self.maj_rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.maj = r;
             self.maj_rx = None;
@@ -922,16 +941,24 @@ impl App {
                 avis::Genre::Erreur => self.toasts.error(t),
             }
         }
+        if std::mem::take(&mut self.fin_saisie) {
+            ctx.data_mut(|d| d.remove::<usize>(raccourcis::id_editeur()));
+        }
+        let saisie = ctx.data(|d| d.get_temp::<usize>(raccourcis::id_editeur())).is_some();
         let cmds = self.commandes();
-        self.palette.handle_shortcut(&ctx);
+        // pendant la saisie d'un raccourci, ses touches vont à l'éditeur seulement
+        if !saisie {
+            self.palette.handle_shortcut(&ctx);
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             self.aide = !self.aide;
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.palette.is_open() && !self.aide {
+        // Échap pendant la saisie d'un raccourci l'annule seulement
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !self.palette.is_open() && !self.aide && !saisie {
             self.out.hide = true;
         }
         // Ctrl+1…9 : onglets (touche physique, marche en AZERTY)
-        if let Some(o) = socle::keys::consume_ctrl_digit(&ctx).and_then(|d| Onglet::TOUS.get((d as usize).wrapping_sub(1))) {
+        if let Some(o) = (!saisie).then(|| socle::keys::consume_ctrl_digit(&ctx)).flatten().and_then(|d| Onglet::TOUS.get((d as usize).wrapping_sub(1))) {
             self.ouvrir_onglet(*o);
         }
         // une image déposée sur la fenêtre devient le fond (l'onglet Réglages le gère lui-même)
@@ -952,8 +979,8 @@ impl App {
         } else {
             let panneau = Rect::from_min_max(pos2(col.right() + 20.0, s.top() + 16.0), pos2(s.right() - 16.0, s.bottom() - 16.0));
             // autres onglets : un panneau de verre
-            dessin::verre(ui, &pal, panneau, dessin::ARRONDI);
-            let dedans = panneau.shrink2(vec2(28.0, 20.0));
+            dessin::verre(ui, &pal, panneau, self.hab.arrondi() as f32);
+            let dedans = panneau.shrink2(vec2(28.0, 20.0) * self.hab.densite());
             ui.scope_builder(egui::UiBuilder::new().max_rect(dedans), |ui| {
                 let (titre, resume) = self.entete();
                 ui.horizontal(|ui| {
@@ -961,10 +988,16 @@ impl App {
                     ui.add_space(10.0);
                     ui.add(egui::Label::new(egui::RichText::new(resume).size(13.5).color(pal.muted)).truncate());
                 });
-                ui.add_space(12.0);
+                let e = (12.0 * self.hab.densite()).round();
+                ui.add_space(e);
                 dessin::filet(ui);
-                ui.add_space(12.0);
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| self.contenu(ui, &pal));
+                ui.add_space(e);
+                let mut zone = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                // (gardé : le contenu n'a sa hauteur qu'après quelques images)
+                if let Some(y) = self.defiler {
+                    zone = zone.vertical_scroll_offset(y);
+                }
+                zone.show(ui, |ui| self.contenu(ui, &pal));
             });
         }
         if let Some(id) = self.palette.show(&ctx, &pal, &cmds) {
@@ -975,6 +1008,19 @@ impl App {
         if self.hab.modifie() {
             self.r.apparence = self.hab.apparence.clone();
             self.sale = true;
+        }
+        // saisie d'un raccourci : les raccourcis globaux du Centre sont libérés (sinon Windows
+        // les garde pour lui et l'éditeur ne les voit pas), puis réenregistrés
+        let saisie = self.r.onglet == Onglet::Reglages && ctx.data(|d| d.get_temp::<usize>(raccourcis::id_editeur())).is_some();
+        if saisie != self.suspendus {
+            self.suspendus = saisie;
+            if !socle::testmode::enabled() {
+                if saisie {
+                    tray::set_raccourcis(Vec::new(), None);
+                } else {
+                    self.enregistrer_raccourcis();
+                }
+            }
         }
     }
 
@@ -998,9 +1044,9 @@ impl App {
 
     /// Colonne d'onglets en verre (maquette A) : logo, 9 onglets (Ctrl+1…9), outils en bas.
     fn colonne(&mut self, ui: &mut Ui, col: Rect, pal: &Colors) {
-        dessin::verre(ui, pal, col, dessin::ARRONDI);
+        dessin::verre(ui, pal, col, self.hab.arrondi() as f32);
         let logo = Rect::from_min_size(pos2(col.left() + 18.0, col.top() + 18.0), vec2(34.0, 34.0));
-        ui.painter().rect_filled(logo, CornerRadius::same(9), theme::hex(0x0F1B2D));
+        ui.painter().rect_filled(logo, dessin::coin_u8(ui, 9.0), theme::hex(0x0F1B2D));
         for (k, c) in [0xF2A65Au32, 0x6FA8FF, 0x7FD49C].iter().enumerate() {
             let x = logo.left() + 9.0 + k as f32 * 8.0;
             ui.painter().vline(x, logo.top() + 8.0..=logo.bottom() - 8.0, Stroke::new(1.5, Color32::WHITE.gamma_multiply(0.3)));
@@ -1008,16 +1054,19 @@ impl App {
         }
         let nom = ui.painter().text(pos2(logo.right() + 12.0, logo.center().y), Align2::LEFT_CENTER, "Centre", dessin::fd(19.0), pal.text);
         ui.interact(logo.union(nom), Id::unique("logo"), Sense::hover()).on_hover_text(tr!(socle::i18n::txt::VERSIONS, app = "Centre", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION));
+        // onglets de hab.ligne() (40 en densité normale), au pas de ligne + 4
+        let (ligne, pas) = (self.hab.ligne(), self.hab.ligne() + (4.0 * self.hab.densite()).round());
         let mut y = col.top() + 76.0;
+        let coin = dessin::coin_u8(ui, 12.0);
         for (i, o) in Onglet::TOUS.into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(col.left() + 10.0, y), vec2(col.width() - 20.0, 40.0));
-            y += 44.0;
+            let r = Rect::from_min_size(pos2(col.left() + 10.0, y), vec2(col.width() - 20.0, ligne));
+            y += pas;
             let actif = self.r.onglet == o;
             let resp = ui.interact(r, Id::unique(("onglet", i)), Sense::click());
             if actif {
-                ui.painter().rect_filled(r, CornerRadius::same(12), pal.accent.gamma_multiply(0.9));
+                ui.painter().rect_filled(r, coin, pal.accent.gamma_multiply(0.9));
             } else {
-                anim::fond(ui, r, &resp, false, pal.hover_bg, pal.sel_bg, CornerRadius::same(12));
+                anim::fond(ui, r, &resp, false, pal.hover_bg, pal.sel_bg, coin);
             }
             let c = if actif { pal.on_accent } else { pal.text };
             let ic = Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(17.0, 17.0));
@@ -1160,11 +1209,11 @@ impl App {
     fn accueil(&mut self, ui: &mut Ui, p: &Colors, z: Rect) {
         let mut t: Option<String> = None;
         let mut aller = None;
-        let gap = 14.0;
+        let gap = (14.0 * self.hab.densite()).round();
         let (uw, uh) = ((z.width() - 5.0 * gap) / 6.0, (z.height() - 3.0 * gap) / 4.0);
         let cell = |c: f32, r: f32, wc: f32, hr: f32| Rect::from_min_size(pos2(z.left() + c * (uw + gap), z.top() + r * (uh + gap)), vec2(wc * uw + (wc - 1.0) * gap, hr * uh + (hr - 1.0) * gap));
         let (inv, sur_inv) = dessin::inverse(ui);
-        let rad = dessin::TUILE;
+        let rad = dessin::coin(ui, dessin::TUILE);
         // fond d'un rond ou d'une ligne au repos, puis survolé : neutre, lisible dans les deux thèmes
         let neutre = |h: f32| p.text.gamma_multiply(0.09 + 0.07 * h);
 
@@ -1274,8 +1323,11 @@ impl App {
                     crate::micro_icone(ui.painter(), Rect::from_center_size(c, vec2(20.0, 20.0)), trait_, on);
                 }
             }
-            dessin::ligne(ui, pos2(r.left() + 20.0, r.bottom() - 46.0), nom, dessin::fb(15.0), p.text, r.width() - 32.0);
-            dessin::ligne(ui, pos2(r.left() + 20.0, r.bottom() - 24.0), etat, dessin::f(12.5), p.muted, r.width() - 32.0);
+            // état à 24 du bas, nom au-dessus (46 du bas en texte normal, plus haut s'il grandit)
+            let (he, hn) = (ui.fonts_mut(|f| f.row_height(&dessin::f(12.5))), ui.fonts_mut(|f| f.row_height(&dessin::fb(15.0))));
+            let ye = r.bottom() - 24.0;
+            dessin::ligne(ui, pos2(r.left() + 20.0, (r.bottom() - 46.0).min(ye - (he + hn) / 2.0 - 1.0)), nom, dessin::fb(15.0), p.text, r.width() - 32.0);
+            dessin::ligne(ui, pos2(r.left() + 20.0, ye), etat, dessin::f(12.5), p.muted, r.width() - 32.0);
             let resp = if k.is_empty() { resp } else { resp.on_hover_text(k) };
             if resp.clicked() {
                 t = Some(match cle {
@@ -1291,20 +1343,24 @@ impl App {
         // sortie audio : lignes, la sortie active en couleurs inversées
         let so = cell(0.0, 2.0, 2.0, 1.0);
         dessin::verre(ui, p, so, rad);
-        titre_tuile(ui, p, so, None, tr!("Sortie"), Onglet::Son, &mut aller);
+        let ts = titre_tuile(ui, p, so, None, tr!("Sortie"), Onglet::Son, &mut aller);
         if self.son.sorties.is_empty() {
-            dessin::ligne(ui, pos2(so.left() + 24.0, so.top() + 68.0), tr!("Aucune sortie audio active"), dessin::f(13.0), p.muted, so.width() - 48.0);
+            dessin::ligne(ui, pos2(so.left() + 24.0, (so.top() + 68.0).max(ts.bottom() + 16.0)), tr!("Aucune sortie audio active"), dessin::f(13.0), p.muted, so.width() - 48.0);
         }
         let k = self.touche(Act::SortieSuivante);
+        // lignes de hab.ligne() (40 en densité normale) au pas de ligne + 6, sous le titre
+        let (hl, pas) = (self.hab.ligne(), self.hab.ligne() + (6.0 * self.hab.densite()).round());
+        let y0 = (so.top() + 48.0).max(ts.bottom() + 6.0);
+        let coin = dessin::coin_u8(ui, 14.0);
         for (i, s) in self.son.sorties.clone().into_iter().enumerate() {
-            let r = Rect::from_min_size(pos2(so.left() + 16.0, so.top() + 48.0 + i as f32 * 46.0), vec2(so.width() - 32.0, 40.0));
+            let r = Rect::from_min_size(pos2(so.left() + 16.0, y0 + i as f32 * pas), vec2(so.width() - 32.0, hl));
             if r.bottom() > so.bottom() - 8.0 {
                 break;
             }
             let resp = ui.interact(r, Id::unique(("acc.sortie", i)), Sense::click());
             let h = anim::t(ui.ctx(), resp.id.with("h"), resp.hovered());
             let (fond, c) = if s.defaut { (inv, sur_inv) } else { (neutre(h), p.text) };
-            ui.painter().rect_filled(r, CornerRadius::same(14), fond);
+            ui.painter().rect_filled(r, coin, fond);
             let nom = son::model::nom_court(&s.nom);
             let bas = nom.to_lowercase();
             let ic = if ["casque", "head", "écouteur", "ecouteur", "buds", "pods"].iter().any(|m| bas.contains(m)) { Icon::Audio } else { Icon::Volume };
@@ -1322,12 +1378,13 @@ impl App {
         // affichage : la définition en grand
         let af = cell(2.0, 2.0, 2.0, 1.0);
         dessin::verre(ui, p, af, rad);
-        titre_tuile(ui, p, af, Some(Icon::Fullscreen), tr!("Affichage"), Onglet::Affichage, &mut aller);
+        let ta = titre_tuile(ui, p, af, Some(Icon::Fullscreen), tr!("Affichage"), Onglet::Affichage, &mut aller);
         let resume = self.affichage.resume();
         let (grand, detail) = resume.split_once(" · ").unwrap_or((if resume.is_empty() { "—" } else { &resume }, ""));
-        dessin::ligne(ui, pos2(af.left() + 24.0, af.top() + 76.0), grand, dessin::fd(28.0), p.text, af.width() - 48.0);
-        dessin::ligne(ui, pos2(af.left() + 24.0, af.top() + 108.0), detail, dessin::f(13.0), p.muted, af.width() - 48.0);
-        if self.affichage.change() {
+        let change = self.affichage.change();
+        let bas = if change { af.bottom() - 44.0 } else { af.bottom() - 8.0 };
+        valeur_tuile(ui, p, af, ta, (76.0, 32.0, 28.0, 13.0), grand, detail, bas);
+        if change {
             let b = Rect::from_min_size(pos2(af.left() + 20.0, af.bottom() - 42.0), vec2(af.width() - 40.0, 28.0));
             ui.scope_builder(egui::UiBuilder::new().max_rect(b).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
                 if ui.button(tr!("Rétablir")).clicked() {
@@ -1339,12 +1396,10 @@ impl App {
         // énergie : le plan en grand, la mise en veille prévue, puis 30 / 60 / 90 min
         let en = cell(4.0, 2.0, 2.0, 1.0);
         dessin::verre(ui, p, en, rad);
-        titre_tuile(ui, p, en, Some(Icon::Bolt), tr!("Énergie"), Onglet::Energie, &mut aller);
-        dessin::ligne(ui, pos2(en.left() + 24.0, en.top() + 76.0), self.energie.plan_actif().unwrap_or_else(|| "—".into()), dessin::fd(28.0), p.text, en.width() - 48.0);
-        let veille = self.energie.veille();
-        if !veille.is_empty() {
-            dessin::ligne(ui, pos2(en.left() + 24.0, en.top() + 108.0), veille.join(" · "), dessin::f(13.0), p.muted, en.width() - 48.0);
-        }
+        let te = titre_tuile(ui, p, en, Some(Icon::Bolt), tr!("Énergie"), Onglet::Energie, &mut aller);
+        let plan = self.energie.plan_actif().unwrap_or_else(|| "—".into());
+        // au-dessus des boutons de minuterie (28 de haut, centrés à 26 du bas)
+        valeur_tuile(ui, p, en, te, (76.0, 32.0, 28.0, 13.0), &plan, &self.energie.veille().join(" · "), en.bottom() - 42.0);
         let mut x = en.left() + 24.0;
         let y = en.bottom() - 26.0;
         icons::paint(ui.painter(), Rect::from_center_size(pos2(x + 8.0, y), vec2(16.0, 16.0)), Icon::Sleep, p.muted);
@@ -1355,7 +1410,7 @@ impl App {
             x = r.right() + 6.0;
             let resp = ui.interact(r, Id::unique(("acc.veille", m)), Sense::click());
             let h = anim::t(ui.ctx(), resp.id.with("h"), resp.hovered());
-            ui.painter().rect_filled(r, CornerRadius::same(10), neutre(h));
+            ui.painter().rect_filled(r, dessin::coin_u8(ui, 10.0), neutre(h));
             ui.painter().galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, p.text);
             if resp.on_hover_text(tr!("Veille dans {n} min", n = m)).clicked() {
                 t = Some(self.energie.minuterie(m));
@@ -1396,7 +1451,7 @@ impl App {
         let ex = Rect::from_min_size(pos2(led.right() - 214.0, led.top() + 44.0), vec2(190.0, 38.0));
         let re = ui.interact(ex, Id::unique("acc.eteindre"), Sense::click());
         let h = anim::t(ui.ctx(), re.id.with("h"), re.hovered());
-        ui.painter().rect_filled(ex, CornerRadius::same(14), neutre(h));
+        ui.painter().rect_filled(ex, dessin::coin_u8(ui, 14.0), neutre(h));
         let pc = pos2(ex.left() + 22.0, ex.center().y);
         match actuelle {
             Some([r, g, b]) => {
@@ -1415,15 +1470,14 @@ impl App {
         // jeu en cours et sa fiche
         let je = cell(4.0, 3.0, 2.0, 1.0);
         dessin::verre(ui, p, je, rad);
-        titre_tuile(ui, p, je, Some(Icon::Gamepad), tr!("Jeu en cours"), Onglet::Jeu, &mut aller);
+        let tj = titre_tuile(ui, p, je, Some(Icon::Gamepad), tr!("Jeu en cours"), Onglet::Jeu, &mut aller);
         let dernier = self.jeux.dernier.clone();
         let (nom, detail) = match self.jeux.fiche(&dernier) {
             Some(f) => (dernier.clone(), resume_fiche(f)),
             None if dernier.is_empty() => (tr!("Aucun").to_string(), tr!("Fiches par jeu : {n}", n = self.jeux.r.fiches.len())),
             None => (dernier.clone(), tr!("sans fiche").to_string()),
         };
-        dessin::ligne(ui, pos2(je.left() + 24.0, je.top() + 70.0), nom, dessin::fd(24.0), p.text, je.width() - 48.0);
-        dessin::ligne(ui, pos2(je.left() + 24.0, je.top() + 98.0), detail, dessin::f(12.5), p.muted, je.width() - 48.0);
+        valeur_tuile(ui, p, je, tj, (70.0, 28.0, 24.0, 12.5), &nom, &detail, je.bottom() - 8.0);
 
         if let Some(t) = t.filter(|t| !t.is_empty()) {
             avis::info(t);
@@ -1454,6 +1508,7 @@ impl App {
         });
         dessin::section(ui, |ui| {
             socle::ui::section_header(ui, pal, tr!("APPARENCE"));
+            // fond, verre, puis personnalisation (police, taille, densité, coins, Nuit, thèmes)
             if self.hab.reglages(ui) {
                 self.r.apparence = self.hab.apparence.clone();
                 self.sale = true;
@@ -1461,31 +1516,17 @@ impl App {
         });
         dessin::section(ui, |ui| {
             socle::ui::section_header(ui, pal, tr!("RACCOURCIS GLOBAUX"));
-            self.touches.resize(self.r.raccourcis.len(), String::new());
-            let mut change = false;
-            egui::Grid::new("raccourcis").num_columns(2).spacing([16.0, 6.0]).show(ui, |ui| {
-                for (i, (a, t)) in self.r.raccourcis.iter_mut().enumerate() {
-                    ui.label(a.nom());
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.touches[i]).desired_width(160.0)).on_hover_text(tr!("Ex. Ctrl+Alt+S, Ctrl+Maj+F5 ; vide : désactivé"));
-                    if r.lost_focus() && self.touches[i] != *t {
-                        match raccourcis::parse(&self.touches[i]) {
-                            Some(_) => {
-                                *t = self.touches[i].trim().to_string();
-                                change = true;
-                            }
-                            None => {
-                                avis::erreur(tr!("Raccourci invalide : « {k} » (ex. Ctrl+Alt+S)", k = self.touches[i]));
-                                self.touches[i] = t.clone();
-                            }
-                        }
+            // éditeur commun (socle) : clic puis touches, conflits avec les autres applis signalés ;
+            // pendant la saisie, les raccourcis globaux du Centre sont suspendus (voir `frame`)
+            let mut liste = raccourcis::entrees(&self.r.raccourcis);
+            if let Some(i) = socle::ui::raccourcis::editeur(ui, pal, raccourcis::id_editeur(), "Centre", &mut liste) {
+                let t = liste[i].raccourci.map(|r| r.texte()).unwrap_or_default();
+                match raccourcis::parse(&t) {
+                    Some(_) => {
+                        self.r.raccourcis[i].1 = t;
+                        self.sale = true;
                     }
-                    ui.end_row();
-                }
-            });
-            if change {
-                self.sale = true;
-                if !socle::testmode::enabled() {
-                    self.enregistrer_raccourcis();
+                    None => avis::erreur(tr!("Raccourci invalide : « {k} » (ex. Ctrl+Alt+S)", k = socle::i18n::keys(&t))),
                 }
             }
         });
@@ -1494,7 +1535,7 @@ impl App {
 
 /// Titre d'une tuile de l'accueil (un clic ouvre l'onglet), icône d'accent devant (maquette B :
 /// texte seul à 24 / 26, icône à 30 / 28 puis texte à 48 / 28).
-fn titre_tuile(ui: &mut Ui, p: &Colors, r: Rect, icone: Option<Icon>, titre: &str, o: Onglet, aller: &mut Option<Onglet>) {
+fn titre_tuile(ui: &mut Ui, p: &Colors, r: Rect, icone: Option<Icon>, titre: &str, o: Onglet, aller: &mut Option<Onglet>) -> Rect {
     let (x, y) = match icone {
         Some(i) => {
             icons::paint(ui.painter(), Rect::from_center_size(pos2(r.left() + 30.0, r.top() + 28.0), vec2(18.0, 18.0)), i, p.accent);
@@ -1505,6 +1546,29 @@ fn titre_tuile(ui: &mut Ui, p: &Colors, r: Rect, icone: Option<Icon>, titre: &st
     let t = dessin::ligne(ui, pos2(x, y), titre, dessin::fb(15.0), p.text, r.right() - x - 24.0);
     if ui.interact(t, Id::unique(("tuile", titre)), Sense::click()).on_hover_text(tr!("Ouvrir l'onglet")).clicked() {
         *aller = Some(o);
+    }
+    t
+}
+
+/// Grande valeur et détail d'une tuile, sous son titre `titre` : centres à `v` et `v + ecart`
+/// du haut comme la maquette (`(v, ecart, taille de la valeur, taille du détail)`), descendus
+/// si le texte agrandi touche le titre, remontés pour finir au-dessus de `bas`. Les grandes
+/// valeurs grandissent moins que le texte (racine du facteur). Un détail qui ne tient plus
+/// passe dans l'infobulle de la valeur : rien n'est coupé ni superposé.
+fn valeur_tuile(ui: &mut Ui, p: &Colors, r: Rect, titre: Rect, (v, ecart, tv, td): (f32, f32, f32, f32), grand: &str, detail: &str, bas: f32) {
+    let fv = dessin::fd(tv / dessin::texte(ui).sqrt());
+    let (hv, hd) = (ui.fonts_mut(|f| f.row_height(&fv)), ui.fonts_mut(|f| f.row_height(&dessin::f(td))));
+    let yv = (r.top() + v).max(titre.bottom() + hv / 2.0 + 2.0);
+    let mut yd = (yv + ecart).max(yv + (hv + hd) / 2.0 - 2.0);
+    if yd + hd / 2.0 > bas {
+        yd = bas - hd / 2.0;
+    }
+    let tient = detail.is_empty() || yd - hd / 2.0 >= yv + hv / 2.0 - 6.0;
+    let rv = dessin::ligne(ui, pos2(r.left() + 24.0, yv), grand, fv, p.text, r.width() - 48.0);
+    if tient {
+        dessin::ligne(ui, pos2(r.left() + 24.0, yd), detail, dessin::f(td), p.muted, r.width() - 48.0);
+    } else {
+        ui.interact(rv, Id::unique(("tuile.detail", r.left() as i32, r.top() as i32)), Sense::hover()).on_hover_text(detail);
     }
 }
 

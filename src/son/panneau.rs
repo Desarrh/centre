@@ -255,7 +255,7 @@ impl Module {
         crate::dessin::section(ui, |ui| {
         socle::ui::section_header(ui, pal, tr!("SORTIE"));
         for s in &self.sorties {
-            let r = ui.add_sized([largeur, 30.0], egui::Button::selectable(s.defaut, nom_court(&s.nom)).right_text(""));
+            let r = ui.add_sized([largeur, crate::dessin::haut(ui, 30.0)], egui::Button::selectable(s.defaut, nom_court(&s.nom)).right_text(""));
             if r.on_hover_text(&s.nom).clicked() && !s.defaut {
                 act.push(Action::Sortie(s.id.clone()));
             }
@@ -356,7 +356,7 @@ fn ligne(ui: &mut Ui, pal: &Colors, largeur: f32, tex: Option<&TextureHandle>, i
     let mut out = (None, false);
     let curseur = (largeur - 24.0 - 180.0 - 38.0 - 24.0 - 4.0 * 8.0).max(120.0);
     let r = ui.horizontal(|ui| {
-        ui.set_height(34.0);
+        ui.set_height(crate::dessin::haut(ui, 34.0));
         let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
         match tex {
             Some(t) => {

@@ -315,7 +315,7 @@ impl Module {
         for (i, f) in self.r.favoris.iter().enumerate() {
             let Some(m) = analyser(f) else { continue };
             ui.horizontal(|ui| {
-                if ui.add_sized([220.0, 30.0], egui::Button::selectable(actuel == Some(m), joli(m))).clicked() {
+                if ui.add_sized([220.0, crate::dessin::haut(ui, 30.0)], egui::Button::selectable(actuel == Some(m), joli(m))).clicked() {
                     act.push(Action::Mode(f.clone()));
                 }
                 if ui.button("×").on_hover_text(tr!("Retirer des favoris")).clicked() {
@@ -335,7 +335,7 @@ impl Module {
             let (w, h, _) = self.modes[i];
             let fin = self.modes[i..].iter().position(|m| (m.0, m.1) != (w, h)).map_or(self.modes.len(), |n| i + n);
             ui.horizontal_wrapped(|ui| {
-                ui.add_sized([110.0, 28.0], egui::Label::new(RichText::new(format!("{w} × {h}")).color(pal.text)));
+                ui.add_sized([110.0, crate::dessin::haut(ui, 28.0)], egui::Label::new(RichText::new(format!("{w} × {h}")).color(pal.text)));
                 for &m in &self.modes[i..fin] {
                     if ui.add(egui::Button::selectable(actuel == Some(m), format!("{} Hz", m.2))).clicked() {
                         act.push(Action::Mode(code(m)));

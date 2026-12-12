@@ -1,4 +1,4 @@
-//! Habillage du Centre (socle v0.2.2), d'après la maquette B (tuiles) avec la colonne de la
+//! Habillage du Centre (socle v0.3.0), d'après la maquette B (tuiles) avec la colonne de la
 //! maquette A : colonne d'onglets en verre, et sur l'Accueil des tuiles de verre séparées qui
 //! flottent sur le fond d'image ; les autres onglets dans un panneau de verre, sections en aplat
 //! séparées par des filets fins. Les nombres (points) sont ceux du code des maquettes, rendues
@@ -24,6 +24,12 @@ pub struct Etat {
     pub image: bool,
     pub sombre: bool,
     pub pal: Option<Palette>,
+    /// rayon des panneaux choisi (`hab.arrondi()`, 20 par défaut)
+    pub arrondi: f32,
+    /// densité choisie (`hab.densite()` : 0,8 / 1 / 1,25)
+    pub densite: f32,
+    /// taille du texte choisie (`apparence.taille_texte` : 0,85 à 1,3)
+    pub texte: f32,
 }
 
 fn id() -> Id {
@@ -32,6 +38,36 @@ fn id() -> Id {
 
 fn etat(ctx: &egui::Context) -> Etat {
     ctx.data(|d| d.get_temp::<Etat>(id())).unwrap_or_default()
+}
+
+/// Rayon d'un élément peint à la main dont le rayon par défaut (pour des panneaux de
+/// [`ARRONDI`]) est `base` : suit les coins choisis dans Apparence.
+pub fn coin(ui: &Ui, base: f32) -> f32 {
+    let e = etat(ui.ctx());
+    if e.pal.is_none() { base } else { base * e.arrondi / ARRONDI }
+}
+
+/// Rayon d'un élément peint à la main, pour `CornerRadius`.
+pub fn coin_u8(ui: &Ui, base: f32) -> CornerRadius {
+    CornerRadius::same(coin(ui, base).round().clamp(0.0, 255.0) as u8)
+}
+
+/// Facteur de densité choisi (0,8 / 1 / 1,25).
+pub fn densite(ui: &Ui) -> f32 {
+    let d = etat(ui.ctx()).densite;
+    if d > 0.0 { d } else { 1.0 }
+}
+
+/// Taille du texte choisie (1 = normale).
+pub fn texte(ui: &Ui) -> f32 {
+    let t = etat(ui.ctx()).texte;
+    if t > 0.0 { t } else { 1.0 }
+}
+
+/// Hauteur d'une ligne de liste faite main : `base` (densité normale, texte normal) × densité,
+/// jamais moins que le texte courant (taille du texte jusqu'à 130 %) : rien n'est coupé.
+pub fn haut(ui: &Ui, base: f32) -> f32 {
+    (base * densite(ui)).max(ui.text_style_height(&egui::TextStyle::Body) + 6.0).round()
 }
 
 fn pal(ui: &Ui) -> Palette {
@@ -101,7 +137,7 @@ pub fn curseur_vertical(ui: &mut Ui, id: Id, r: Rect, v: &mut f32, plage: RangeI
         resp.mark_changed();
     }
     let t = ((*v - a) / (b - a)).clamp(0.0, 1.0);
-    let k = (r.width() / 4.0).min(22.0);
+    let k = coin(ui, (r.width() / 4.0).min(22.0));
     let rayon = CornerRadius::same(k as u8);
     ui.painter().rect_filled(r, rayon, p.soft);
     let h = r.height() * t;
@@ -132,9 +168,10 @@ pub fn filet(ui: &mut Ui) {
 /// Une section d'onglet : un filet fin la sépare de la précédente, pas de carte.
 pub fn section<R>(ui: &mut Ui, contenu: impl FnOnce(&mut Ui) -> R) -> R {
     if ui.min_rect().height() > 2.0 {
-        ui.add_space(14.0);
+        let e = (14.0 * densite(ui)).round();
+        ui.add_space(e);
         filet(ui);
-        ui.add_space(14.0);
+        ui.add_space(e);
     }
     contenu(ui)
 }
@@ -172,12 +209,15 @@ pub fn curseur(ui: &mut Ui, v: &mut f32, plage: RangeInclusive<f32>, largeur: f3
     resp
 }
 
-/// Pose l'état de l'image en cours, et des contrôles un peu plus grands (après chaque thème).
-pub fn style(ctx: &egui::Context, p: &Palette, image: bool, sombre: bool) {
-    ctx.data_mut(|d| d.insert_temp(id(), Etat { image, sombre, pal: Some(*p) }));
-    if ctx.style_of(ctx.theme()).spacing.interact_size.y == 28.0 {
-        return;
-    }
+/// Pose l'état de l'image en cours pour les fonctions de dessin.
+pub fn style(ctx: &egui::Context, e: Etat) {
+    ctx.data_mut(|d| d.insert_temp(id(), e));
+}
+
+/// Contrôles un peu plus grands que ceux d'egui. Une seule fois, **avant** `Habillage::new` :
+/// la densité choisie dans Apparence part de ces espacements (le thème réappliqué par
+/// l'habillage ne touche pas aux espacements).
+pub fn espacements(ctx: &egui::Context) {
     ctx.all_styles_mut(|s| {
         s.spacing.button_padding = vec2(12.0, 6.0);
         s.spacing.interact_size.y = 28.0;

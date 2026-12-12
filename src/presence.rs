@@ -489,7 +489,11 @@ impl Module {
                         None => sale |= ui.checkbox(&mut r.jours[we], "").changed(),
                         Some(k) => {
                             let champ = if k == 0 { &mut r.coucher[we] } else { &mut r.reveil[we] };
-                            let rep = ui.add(egui::TextEdit::singleline(champ).desired_width(60.0));
+                            let rep = {
+                                // taille imposée : la colonne de la grille (« Semaine ») ne doit pas la réduire
+                                let w = 60.0 * crate::dessin::texte(ui);
+                                ui.add_sized([w, ui.spacing().interact_size.y], egui::TextEdit::singleline(champ))
+                            };
                             if rep.lost_focus() {
                                 if minutes(champ).is_none() {
                                     crate::avis::erreur(tr!("Heure invalide : {h} (ex. 23:30)", h = champ.clone()));

@@ -307,6 +307,10 @@ impl ApplicationHandler<UserEvent> for Runner {
         if let (true, Ok(q)) = (test, std::env::var("CENTRE_PALETTE")) {
             a.ouvrir_palette(&q);
         }
+        // capture de test : onglet défilé de N points (`CENTRE_DEFILER=<points>`)
+        if let (true, Some(y)) = (test, std::env::var("CENTRE_DEFILER").ok().and_then(|y| y.parse().ok())) {
+            a.defiler = Some(y);
+        }
         if !test {
             tray::autostart(a.r.demarrage_windows);
             if let Some((pid, exe, h)) = tray::premier_plan_actuel() {

@@ -480,7 +480,7 @@ impl Module {
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("PLAN D'ALIMENTATION"));
         for (g, n) in &plans {
-            if ui.add_sized([l, 30.0], Button::selectable(actif.as_deref() == Some(g), n)).clicked() && actif.as_deref() != Some(g) {
+            if ui.add_sized([l, crate::dessin::haut(ui, 30.0)], Button::selectable(actif.as_deref() == Some(g), n)).clicked() && actif.as_deref() != Some(g) {
                 act.push(Action::Plan(g.clone()));
             }
         }
@@ -502,7 +502,7 @@ impl Module {
         });
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr!("Veille à")).color(pal.muted));
-            ui.add(egui::TextEdit::singleline(&mut self.r.heure).desired_width(60.0).hint_text("HH:MM"));
+            ui.add(egui::TextEdit::singleline(&mut self.r.heure).desired_width(60.0 * crate::dessin::texte(ui)).hint_text("HH:MM"));
             if ui.button(tr!("Programmer")).clicked() {
                 act.push(Action::A);
             }

@@ -19,6 +19,8 @@ Centre replaces three earlier apps and keeps their commands working:
 
 **Smooth and stable** (v0.7.0): screen levels, scenes and LED colours fade (2 s by default, adjustable, emergency stays instant); nothing changes on hover, only on click; when Windows or the driver resets the screen's gamma (unlock, screen back on, wake, full-screen games), Centre puts the wanted state back. Every screen and LED change is written with its cause to `%APPDATA%\Centre\journal.log`.
 
+**Your look** (v0.8.0): font, text size up to 130 %, compact or airy density, corners, a Night profile that can follow Centre's screen level, and themes shared across your apps (Settings → Appearance, Ctrl+K). Centre publishes its screen level (`jour` / `soir` / `nuit`) in `%LOCALAPPDATA%\Centre\niveau-ecran.txt` for the other apps.
+
 **Scenes** apply several settings at once (Gaming, Movie, Bedtime ritual, Work, AI); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD, LEDs.
 
 ## Shortcuts (all configurable)

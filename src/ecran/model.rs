@@ -361,6 +361,33 @@ pub fn dossier() -> PathBuf {
     crate::stockage::dossier()
 }
 
+/// Contrat « niveau d'écran » (socle ≥ 0.3.0) : `%LOCALAPPDATA%\Centre\niveau-ecran.txt`, lu
+/// par l'habillage de toutes les applis. En test et en essai (`CENTRE_DIR`) : dans le dossier
+/// des réglages de test, jamais le vrai.
+pub fn fichier_niveau() -> PathBuf {
+    if cfg!(test) || socle::testmode::enabled() || std::env::var_os("CENTRE_DIR").is_some() {
+        dossier().join("niveau-ecran.txt")
+    } else {
+        socle::theme::perso::fichier_centre()
+    }
+}
+
+/// `jour`, `soir` ou `nuit` pour un niveau : d'après son nom s'il est l'un des niveaux livrés,
+/// sinon d'après sa teinte (neutre = jour, chaude = soir, rouge ou sans bleu = nuit).
+pub fn niveau_ecran(nom: Option<&str>, e: &Etat) -> &'static str {
+    match nom.map(str::to_lowercase).as_deref() {
+        Some("jour") => "jour",
+        Some("soir") => "soir",
+        Some("nuit" | "grotte") => "nuit",
+        _ if e.zero_bleu => "nuit",
+        _ => match e.teinte {
+            Teinte::Neutre => "jour",
+            Teinte::Chaud => "soir",
+            Teinte::Rouge | Teinte::RougePur => "nuit",
+        },
+    }
+}
+
 pub fn chemin() -> PathBuf {
     crate::stockage::chemin("ecran")
 }
@@ -394,6 +421,18 @@ pub fn etat_auto(r: &Reglages, h: Horloge, orig: u8) -> Option<(Etat, Rendu, Cib
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn niveau_d_ecran_pour_les_applis() {
+        let n = niveaux_defaut();
+        let v: Vec<&str> = n.iter().map(|n| niveau_ecran(Some(&n.nom), &n.etat)).collect();
+        assert_eq!(v, ["jour", "soir", "nuit", "nuit"]);
+        // niveau renommé ou position libre : d'après la teinte
+        assert_eq!(niveau_ecran(Some("Lecture"), &n[1].etat), "soir");
+        assert_eq!(niveau_ecran(None, &Etat::JOUR.avec_position(60, 100)), "jour");
+        assert_eq!(niveau_ecran(None, &n[3].etat), "nuit");
+        assert_eq!(socle::theme::perso::lire_niveau(&format!("{}\n", niveau_ecran(None, &n[2].etat))), Some(socle::theme::perso::Niveau::Nuit));
+    }
 
     #[test]
     fn rampe_identite_et_zero_bleu() {

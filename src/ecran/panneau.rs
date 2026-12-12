@@ -59,6 +59,8 @@ pub struct Module {
     hdr: bool,
     cle: Option<u32>,
     etat_ecrit: String,
+    /// dernier niveau écrit dans `niveau-ecran.txt` (contrat avec les autres applis)
+    niveau_ecrit: &'static str,
 }
 
 /// Heure locale (Win32, sans dépendance).
@@ -118,6 +120,7 @@ impl Module {
             hdr: !test && crate::ecran::ecran::hdr_actif(),
             cle: if test { Some(256) } else { crate::ecran::ecran::cle_gamma() },
             etat_ecrit: String::new(),
+            niveau_ecrit: "",
         };
         a.appliquer();
         a
@@ -165,7 +168,8 @@ impl Module {
 
     /// Calcule l'état voulu ; s'il change, fondu vers lui (sauf urgence), puis une étape.
     pub fn appliquer(&mut self) {
-        let (base, rendu, cible, _, pourquoi) = self.calcul();
+        let (base, rendu, cible, fond, pourquoi) = self.calcul();
+        self.ecrire_niveau(&fond);
         let note = format!("{} · {pourquoi}", if self.pause_fin.is_some_and(|t| t > Instant::now()) { tr!("Jour").to_string() } else { self.nom(&base) });
         if note != self.note {
             crate::journal::noter(tr!("écran"), &note);
@@ -241,6 +245,24 @@ impl Module {
             } else {
                 self.refuse = self.affiche;
             }
+        }
+    }
+
+    /// `niveau-ecran.txt` (une ligne `jour` / `soir` / `nuit`) pour l'habillage des autres
+    /// applis : niveau de fond (sans profil de jeu ni scène, comme les LED), écrit au démarrage
+    /// puis seulement quand il change (comparé en mémoire : rien au repos), de façon atomique.
+    fn ecrire_niveau(&mut self, fond: &Etat) {
+        let nom = self.r.niveaux.iter().find(|n| n.etat == *fond).map(|n| n.nom.as_str());
+        let n = niveau_ecran(nom, fond);
+        if n == self.niveau_ecrit {
+            return;
+        }
+        let f = fichier_niveau();
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        if socle::paths::write_atomic(&f, format!("{n}\r\n").as_bytes()).is_ok() {
+            self.niveau_ecrit = n;
         }
     }
 
@@ -550,7 +572,7 @@ impl Module {
             let n = self.r.niveaux.len().max(1) as f32;
             let w = (largeur - 8.0 * (n - 1.0)) / n;
             for (i, niv) in self.r.niveaux.iter().enumerate() {
-                let r = ui.add_sized([w, 40.0], egui::Button::selectable(niv.etat == base, nom_niveau(&niv.nom)));
+                let r = ui.add_sized([w, crate::dessin::haut(ui, 40.0)], egui::Button::selectable(niv.etat == base, nom_niveau(&niv.nom)));
                 if r.clicked() {
                     act.push(Act::Niveau(i));
                 }
@@ -605,7 +627,7 @@ impl Module {
         });
         let champ = |ui: &mut Ui, s: &mut String, label: &str| -> bool {
             ui.label(egui::RichText::new(label).color(pal.muted));
-            let r = ui.add(egui::TextEdit::singleline(s).desired_width(58.0));
+            let r = ui.add(egui::TextEdit::singleline(s).desired_width(58.0 * crate::dessin::texte(ui)));
             r.changed() && parse_heure(s).is_some()
         };
         ui.horizontal(|ui| {
@@ -643,7 +665,7 @@ impl Module {
         socle::ui::section_header(ui, pal, tr!("NIVEAUX"));
         for n in self.r.niveaux.iter_mut().skip(1) {
             ui.horizontal(|ui| {
-                ui.add_sized([80.0, 20.0], egui::Label::new(nom_niveau(&n.nom)));
+                ui.add_sized([80.0, crate::dessin::haut(ui, 20.0)], egui::Label::new(nom_niveau(&n.nom)));
                 let mut l = (n.etat.lum * 100.0).round();
                 if crate::dessin::curseur(ui, &mut l, 3.0..=100.0, 300.0).changed() {
                     n.etat.lum = l.round() / 100.0;

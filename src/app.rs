@@ -1046,12 +1046,8 @@ impl App {
     fn colonne(&mut self, ui: &mut Ui, col: Rect, pal: &Colors) {
         dessin::verre(ui, pal, col, self.hab.arrondi() as f32);
         let logo = Rect::from_min_size(pos2(col.left() + 18.0, col.top() + 18.0), vec2(34.0, 34.0));
-        ui.painter().rect_filled(logo, dessin::coin_u8(ui, 9.0), theme::hex(0x0F1B2D));
-        for (k, c) in [0xF2A65Au32, 0x6FA8FF, 0x7FD49C].iter().enumerate() {
-            let x = logo.left() + 9.0 + k as f32 * 8.0;
-            ui.painter().vline(x, logo.top() + 8.0..=logo.bottom() - 8.0, Stroke::new(1.5, Color32::WHITE.gamma_multiply(0.3)));
-            ui.painter().circle_filled(pos2(x, logo.top() + 12.0 + k as f32 * 5.0), 3.0, theme::hex(*c));
-        }
+        let tex = logo_texture(ui.ctx(), (logo.width() * ui.ctx().pixels_per_point()).round() as u32);
+        ui.painter().image(tex.id(), logo, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         let nom = ui.painter().text(pos2(logo.right() + 12.0, logo.center().y), Align2::LEFT_CENTER, "Centre", dessin::fd(19.0), pal.text);
         ui.interact(logo.union(nom), Id::unique("logo"), Sense::hover()).on_hover_text(tr!(socle::i18n::txt::VERSIONS, app = "Centre", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION));
         // onglets de hab.ligne() (40 en densité normale), au pas de ligne + 4
@@ -1868,4 +1864,20 @@ mod tests {
         let noms: Vec<_> = a.son.moteur.reglages.profils.iter().map(|p| p.nom.as_str()).collect();
         assert_eq!(noms, ["Soirée", "Valo"]);
     }
+}
+
+/// Logo de la colonne : l'icône de l'appli (carte en verre), réduite une fois à la taille exacte en pixels.
+fn logo_texture(ctx: &egui::Context, px: u32) -> egui::TextureHandle {
+    let id = Id::unique("centre-logo");
+    let px = px.clamp(16, 256);
+    if let Some((n, t)) = ctx.data(|d| d.get_temp::<(u32, egui::TextureHandle)>(id))
+        && n == px
+    {
+        return t;
+    }
+    let img = image::load_from_memory(include_bytes!("../assets/icon.png")).map(|i| i.to_rgba8()).unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+    let img = image::imageops::resize(&img, px, px, image::imageops::FilterType::Lanczos3);
+    let tex = ctx.load_texture("centre-logo", egui::ColorImage::from_rgba_unmultiplied([px as usize, px as usize], img.as_raw()), egui::TextureOptions::LINEAR);
+    ctx.data_mut(|d| d.insert_temp(id, (px, tex.clone())));
+    tex
 }

@@ -148,9 +148,9 @@ pub fn touche(k: &str) -> Option<u32> {
         "PERIOD" => 0xBE,
         "SEMICOLON" => 0xBA,
         "ARRÊTDÉFIL" | "SCROLLLOCK" => 0x91,
-        "SOURIS3" | "MOUSE3" | "CLIC MOLETTE" | "MIDDLE" => 0x04,
-        "SOURIS4" | "MOUSE4" | "XBUTTON1" => 0x05,
-        "SOURIS5" | "MOUSE5" | "XBUTTON2" => 0x06,
+        "SOURIS3" | "MOUSE3" | "MOUSE 3" | "CLIC MOLETTE" | "MIDDLE" => 0x04,
+        "SOURIS4" | "MOUSE4" | "MOUSE 4" | "XBUTTON1" => 0x05,
+        "SOURIS5" | "MOUSE5" | "MOUSE 5" | "XBUTTON2" => 0x06,
         k if k.chars().count() == 1 && k.chars().all(|c| c.is_ascii_alphanumeric()) => k.as_bytes()[0] as u32,
         k if k.starts_with('F') && k[1..].parse::<u32>().is_ok_and(|n| (1..=24).contains(&n)) => 0x6F + k[1..].parse::<u32>().ok()?,
         _ => return None,
@@ -196,6 +196,7 @@ mod tests {
             assert!(parse(a.defaut()).is_some_and(|(m, v)| m != 0 && v != 0), "{a:?}");
         }
         assert_eq!(touche("Souris4"), Some(5));
+        assert_eq!(touche("Mouse 5"), Some(6));
     }
 
     #[test]

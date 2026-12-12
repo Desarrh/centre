@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "centre"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "bytemuck",
  "egui",
@@ -1969,8 +1969,8 @@ dependencies = [
 
 [[package]]
 name = "socle"
-version = "0.4.0"
-source = "git+https://github.com/Desarrh/socle?tag=v0.4.0#b9e18f7f765b36e361c759717b285de072cd0fb7"
+version = "0.4.1"
+source = "git+https://github.com/Desarrh/socle?tag=v0.4.1#6fd5bd86a36b6d387bab772f823e2056be1b003f"
 dependencies = [
  "egui",
  "image",

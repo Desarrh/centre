@@ -481,7 +481,7 @@ impl Module {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tr!("Touche")).color(pal.muted));
             let avant = self.touche_parler();
-            if ui.add(egui::TextEdit::singleline(&mut self.r.touche_parler).desired_width(140.0).hint_text("Souris5")).on_hover_text(tr!("Micro coupé : rétabli tant que la touche est tenue (Souris5, F13, VerrMaj…). Vide : désactivé")).changed() {
+            if ui.add(egui::TextEdit::singleline(&mut self.r.touche_parler).desired_width(140.0).hint_text(socle::i18n::keys("Souris5"))).on_hover_text(tr!("Micro coupé : rétabli tant que la touche est tenue (Souris5, F13, VerrMaj…). Vide : désactivé")).changed() {
                 change = true;
                 if self.touche_parler() != avant && !self.test {
                     tray::set_parler(self.touche_parler());

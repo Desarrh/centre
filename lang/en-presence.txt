@@ -48,3 +48,15 @@ Veille à la fin de la vidéo = Sleep when the video ends
 Fermer les applis du soir = Close the evening apps
 soirée = evening
 IA = AI
+
+# --- 0.7 : micro pendant l'absence ---
+Aussi dans l'onglet Micro = Also in the Mic tab
+Couper le micro quand je m'absente = Mute the mic when I step away
+Quand on ne touche plus au PC ou qu'on le verrouille ; rétabli au retour = When the PC is left untouched or locked; restored on return
+absence = away
+retour d'absence = back from away
+calcul d'IA fini = AI job finished
+rappel du soir = evening reminder
+rituel du soir = bedtime ritual
+session verrouillée = session locked
+session déverrouillée = session unlocked

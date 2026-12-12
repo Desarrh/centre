@@ -54,7 +54,7 @@ impl Lampes {
                 Some(Demande::Mode(_, c)) => Some(*c),
                 _ => None,
             };
-            match c {
+            match c.map(|c| c.map(|x| (x as f32 * v.k()).round() as u8)) {
                 Some([r, g, b]) => {
                     if l.objet.is_none() {
                         l.objet = LampArray::FromIdAsync(&l.id).and_then(|a| a.join()).ok();

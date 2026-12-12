@@ -17,6 +17,8 @@ Centre replaces three earlier apps and keeps their commands working:
 | **Away / AI / bedtime** | Pause media, dim LEDs and mute the mic when you leave; full-performance AI scene while you are away (no sleep, priorities, end-of-job notice); bedtime reminders that get more insistent | new |
 | **LEDs** | Every RGB device OpenRGB sees (motherboard, RAM, GPU, ARGB strips, keyboards, mice) plus Windows Dynamic Lighting and its own driver for the GIGABYTE AORUS WATERFORCE X liquid cooler: one color, hardware modes, all off, per device; dim red in the evening and off at night with the screen levels | new |
 
+**Smooth and stable** (v0.7.0): screen levels, scenes and LED colours fade (2 s by default, adjustable, emergency stays instant); nothing changes on hover, only on click; when Windows or the driver resets the screen's gamma (unlock, screen back on, wake, full-screen games), Centre puts the wanted state back. Every screen and LED change is written with its cause to `%APPDATA%\Centre\journal.log`.
+
 **Scenes** apply several settings at once (Gaming, Movie, Bedtime ritual, Work, AI); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD, LEDs.
 
 ## Shortcuts (all configurable)

@@ -11,6 +11,7 @@ mod ecran;
 mod energie;
 mod hud;
 mod jeux;
+mod journal;
 mod led;
 mod micro;
 mod presence;
@@ -329,6 +330,10 @@ impl ApplicationHandler<UserEvent> for Runner {
         let vis = self.visible();
         let Some(gfx) = self.gfx.as_mut() else { return };
         let resp = gfx.egui.on_window_event(&gfx.window, &event);
+        if matches!(event, WindowEvent::MouseInput { .. } | WindowEvent::KeyboardInput { .. }) {
+            // ce qui change ensuite vient d'un clic ou d'une touche dans le panneau
+            journal::cause(socle::tr!("panneau"));
+        }
         match event {
             WindowEvent::CloseRequested => self.hide(),
             WindowEvent::Focused(false) if vis && !socle::testmode::enabled() => {
@@ -386,8 +391,8 @@ impl ApplicationHandler<UserEvent> for Runner {
                         a.fin(pid);
                         None
                     }
-                    tray::Event::Affichage => {
-                        a.ecran.reappliquer();
+                    tray::Event::Systeme(q) => {
+                        a.systeme(q);
                         None
                     }
                     // le fil des LED a du nouveau (liste, connexion) : juste redessiner

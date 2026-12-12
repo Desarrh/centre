@@ -20,6 +20,15 @@ pub struct Voulu {
     pub secours: [u8; 3],
     /// nombre de LED voulu par zone redimensionnable : (appareil, zone, taille)
     pub tailles: Vec<(String, String, u32)>,
+    /// pendant un fondu : 0 (normal) à 100 (noir)
+    pub sombre: u8,
+}
+
+impl Voulu {
+    /// Intensité de 0 à 1.
+    pub fn k(&self) -> f32 {
+        1.0 - self.sombre.min(100) as f32 / 100.0
+    }
 }
 
 impl Voulu {
@@ -149,8 +158,8 @@ struct Fil {
     voulu: Voulu,
     /// état de chaque appareil avant le premier changement du Centre
     origine: HashMap<String, Appareil>,
-    /// dernière demande écrite par appareil (on n'écrit que ce qui change)
-    envoye: HashMap<String, Demande>,
+    /// dernière demande écrite par appareil, avec son assombrissement (on n'écrit que ce qui change)
+    envoye: HashMap<String, (Demande, u8)>,
     tache_lancee: Option<Instant>,
     /// essais toutes les 3 s jusqu'à cet instant (tâche lancée, service qui démarre)
     court: Option<Instant>,
@@ -336,7 +345,8 @@ impl Fil {
                 None if self.origine.contains_key(&cle) => Demande::Origine(self.voulu.secours),
                 None => continue,
             };
-            if self.envoye.get(&cle) == Some(&d) {
+            let sombre = if matches!(d, Demande::Origine(_)) { 0 } else { self.voulu.sombre };
+            if self.envoye.get(&cle).is_some_and(|e| e.0 == d && e.1 == sombre) {
                 continue;
             }
             let origine = matches!(d, Demande::Origine(_));
@@ -352,12 +362,12 @@ impl Fil {
                 }
                 self.origine.insert(cle.clone(), c.appareils[i].clone());
             }
-            let p = sdk::plan(&mut c.appareils[i], &d, self.origine.get(&cle));
+            let p = sdk::plan(&mut c.appareils[i], &d, self.origine.get(&cle), self.voulu.k());
             if origine {
                 self.origine.remove(&cle);
                 self.envoye.remove(&cle);
             } else {
-                self.envoye.insert(cle, d);
+                self.envoye.insert(cle, (d, sombre));
             }
             if let Some(e) = p.iter().find_map(|(id, data)| sdk::ecrire(&mut c.s, i as u32, *id, data).err()) {
                 erreur = Some(e.to_string());
@@ -524,7 +534,7 @@ mod tests {
         // nouvelle liste annoncée par le serveur : relue, l'état voulu y est appliqué
         // zone D_LED1 du clavier réglée à 30 : redimensionnée, relue, puis coloriée en entier
         recus.lock().unwrap().clear();
-        l.envoyer(Voulu { tout: Some(Demande::Couleur([0, 0, 255])), appareils: vec![], secours: [0; 3], tailles: vec![(clavier().cle(), "D_LED1".into(), 30)] });
+        l.envoyer(Voulu { tout: Some(Demande::Couleur([0, 0, 255])), appareils: vec![], secours: [0; 3], tailles: vec![(clavier().cle(), "D_LED1".into(), 30)], sombre: 0 });
         attendre(&l, |e| e.appareils[1].zones[1].leds == 30);
         let r = recus.lock().unwrap().clone();
         let i = r.iter().position(|x| x.0 == 1 && x.1 == sdk::TAILLE_ZONE).unwrap();
@@ -602,13 +612,13 @@ mod tests {
         let cibles: Vec<usize> = (0..c.appareils.len()).filter(|&i| c.appareils[i].genre == genre).collect();
         let avant: Vec<Appareil> = cibles.iter().map(|&i| c.appareils[i].clone()).collect();
         for (&i, o) in cibles.iter().zip(&avant) {
-            let p = sdk::plan(&mut c.appareils[i], &Demande::Couleur([90, 45, 0]), None);
+            let p = sdk::plan(&mut c.appareils[i], &Demande::Couleur([90, 45, 0]), None, 1.0);
             println!("{} : {:?}", o.nom, p.iter().map(|x| x.0).collect::<Vec<_>>());
             p.iter().for_each(|(id, d)| sdk::ecrire(&mut c.s, i as u32, *id, d).unwrap());
         }
         std::thread::sleep(Duration::from_secs(15));
         for (&i, o) in cibles.iter().zip(&avant) {
-            sdk::plan(&mut c.appareils[i], &Demande::Origine([0, 0, 0]), Some(o)).iter().for_each(|(id, d)| sdk::ecrire(&mut c.s, i as u32, *id, d).unwrap());
+            sdk::plan(&mut c.appareils[i], &Demande::Origine([0, 0, 0]), Some(o), 1.0).iter().for_each(|(id, d)| sdk::ecrire(&mut c.s, i as u32, *id, d).unwrap());
             c.appareil(i).unwrap();
         }
     }

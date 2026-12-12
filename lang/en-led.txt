@@ -14,7 +14,7 @@ Maintenant : {e} ({p}) = Now: {e} ({p})
 Cette couleur partout = This color everywhere
 Tout éteindre = Turn everything off
 Rallumer = Turn back on
-Ctrl+Alt+L, jusqu'au prochain niveau de l'écran = Ctrl+Alt+L, until the next screen level
+Ctrl+Alt+L : éteintes jusqu'à ce que vous les rallumiez = Ctrl+Alt+L: off until you turn them back on
 Laisser OpenRGB = Leave to OpenRGB
 Le Centre ne touche plus aux LED (sauf écran, scènes et jeux) et rend leur état d'avant = Centre stops touching the LEDs (except for screen levels, scenes and games) and gives back their previous state
 Modes : = Modes:
@@ -83,3 +83,8 @@ OpenRGB non utilisé en mode test = OpenRGB not used in test mode
 Rien n'est branché ? Essayez 8, 16, 32… = Nothing plugged in? Try 8, 16, 32…
 Watercooling AORUS WATERFORCE X (pilote du Centre ; ses ventilateurs suivent la pompe) = AORUS WATERFORCE X liquid cooler (Centre's own driver; its fans follow the pump)
 Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement. = Color only, like GIGABYTE Control Center. Close GIGABYTE Control Center: both would fight over the pump. Applied at the next start.
+
+# --- 0.7 : fondus, journal ---
+laissées à OpenRGB = left to OpenRGB
+rallumées à la main = turned back on by hand
+éteintes à la main = turned off by hand

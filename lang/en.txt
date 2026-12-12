@@ -232,3 +232,24 @@ Watercooling, pilote du Centre ; ses ventilateurs suivent la pompe. Couleur seul
 sans fiche = no profile
 Écran allumé aussi = Screen on too
 Écran éteint après = Screen off after
+
+# --- 0.7 : fondus et journal (journal.log) ---
+Fondu = Fade
+Passage doux d'un niveau, d'une scène ou d'une couleur des LED à l'autre (0 : immédiat). L'urgence reste immédiate. = Smooth change between levels, scenes and LED colours (0: instant). Emergency stays instant.
+automatique coupé = automatic off
+choix manuel = manual choice
+niveau auto {h} = auto level {h}
+profil {exe} = profile {exe}
+pause 1 min = 1 min pause
+remis à zéro par Windows ou le pilote : réappliqué = reset by Windows or the driver: reapplied
+onglet Écran = Screen tab
+écran = screen
+commande {a} = command {a}
+démarrage du Centre = Centre start
+menu de l'icône = tray menu
+panneau = panel
+premier plan : {exe} = foreground: {exe}
+urgence = emergency
+sortie de veille = wake from sleep
+écran rallumé = screen back on
+affichage changé = display changed

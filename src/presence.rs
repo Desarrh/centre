@@ -417,6 +417,17 @@ impl Module {
         v.join(" · ")
     }
 
+    /// Onglet Micro : couper le micro quand on ne touche plus au PC (le même réglage que dans
+    /// « Je reviens »). Vrai si changé.
+    pub fn ui_micro(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut c = false;
+        crate::dessin::section(ui, |ui| {
+            c = ui.checkbox(&mut self.r.absent_micro, tr!("Couper le micro quand je m'absente")).on_hover_text(tr!("Quand on ne touche plus au PC ou qu'on le verrouille ; rétabli au retour")).changed();
+        });
+        self.sale |= c;
+        c
+    }
+
     // --- onglet (dans Énergie) ----------------------------------------------------------------
 
     pub fn ui(&mut self, ui: &mut egui::Ui, pal: &Colors) {
@@ -450,7 +461,7 @@ impl Module {
         ui.horizontal_wrapped(|ui| {
             sale |= ui.checkbox(&mut r.absent_medias, tr!("Pause des médias")).changed();
             sale |= ui.checkbox(&mut r.absent_led, tr!("LED tamisées")).changed();
-            sale |= ui.checkbox(&mut r.absent_micro, tr!("Micro coupé")).changed();
+            sale |= ui.checkbox(&mut r.absent_micro, tr!("Micro coupé")).on_hover_text(tr!("Aussi dans l'onglet Micro")).changed();
         });
         crate::dessin::section(ui, |_| ());
         socle::ui::section_header(ui, pal, tr!("CALCUL D'IA"));

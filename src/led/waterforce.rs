@@ -55,7 +55,8 @@ impl Pompe {
             None if self.change => Demande::Origine(v.secours),
             None => return true,
         };
-        let c = couleur(&d);
+        let k = if matches!(d, Demande::Origine(_)) { 1.0 } else { v.k() };
+        let c = couleur(&d).map(|x| (x as f32 * k).round() as u8);
         if self.derniere == Some(c) {
             self.change = !matches!(d, Demande::Origine(_));
             return true;

@@ -21,24 +21,39 @@ enum Act {
     Choisir(Etat),
     Niveau(usize),
     Cmd(Cmd),
-    Apercu(Option<Etat>),
     Sale,
 }
+
+/// Pas d'un fondu : environ 30 envois, puis plus rien (CPU 0 au repos).
+const PAS_FONDU: u32 = 30;
 
 pub struct Module {
     pub ecran: Box<dyn Ecran>,
     pub r: Reglages,
     orig: u8,
     voie: Voie,
-    dernier: Option<Rendu>,
+    /// ce qui est sur l'écran (pendant un fondu : l'étape en cours)
+    affiche: Option<Rendu>,
+    /// ce que l'écran doit atteindre
+    voulu: Option<Rendu>,
+    /// fondu en cours : (départ, début)
+    fondu: Option<(Rendu, Instant)>,
+    /// prochain envoi sans fondu (urgence)
+    instant: bool,
+    /// dernier état noté au journal
+    note: String,
     pause_fin: Option<Instant>,
-    apercu: Option<Etat>,
     premier: Option<(String, isize)>,
     plein: bool,
     /// action de la scène active (comme un profil valable partout)
     pub scene: Option<Action>,
-    /// réapplication prévue (un jeu qui démarre remet souvent la rampe à zéro)
-    reappliquer_a: Option<Instant>,
+    /// vérifications prévues de la rampe (un jeu qui démarre, un écran rallumé ou une session
+    /// déverrouillée la remettent parfois à zéro)
+    verifs: Vec<Instant>,
+    verifie: Instant,
+    /// rendu que le pilote ne garde pas tel quel (relu différent juste après l'envoi) : plus
+    /// de vérification pour lui, sinon on le renverrait toutes les 30 s
+    refuse: Option<Rendu>,
     sale_depuis: Option<Instant>,
     sale: bool,
     hdr: bool,
@@ -86,13 +101,18 @@ impl Module {
             r,
             orig,
             voie: Voie::Gamma,
-            dernier: None,
+            affiche: None,
+            voulu: None,
+            fondu: None,
+            instant: false,
+            note: String::new(),
             pause_fin: None,
-            apercu: None,
             premier: None,
             plein: false,
             scene: None,
-            reappliquer_a: None,
+            verifs: vec![],
+            verifie: Instant::now(),
+            refuse: None,
             sale_depuis: None,
             sale: false,
             hdr: !test && crate::ecran::ecran::hdr_actif(),
@@ -105,59 +125,122 @@ impl Module {
 
     // --- décision --------------------------------------------------------------------------------
 
-    /// État de base (manuel ou automatique) et rendu voulu, avec les modificateurs du moment.
-    fn calcul(&mut self) -> (Etat, Rendu, Option<Cible>) {
+    /// État de base (manuel ou automatique), rendu voulu avec les modificateurs du moment,
+    /// état de fond (sans profil ni scène) et pourquoi (pour le journal).
+    fn calcul(&mut self) -> (Etat, Rendu, Option<Cible>, Etat, String) {
         let h = horloge();
         let auto = etat_auto(&self.r, h, self.orig);
         if let (Some(_), Some((_, _, c))) = (self.r.manuel, auto) {
-            // un choix manuel tient jusqu'à la bascule automatique suivante
-            if self.r.manuel_cle != h.epoch_min - c.depuis as i64 {
+            // un choix manuel tient jusqu'à la bascule automatique suivante (à une minute près :
+            // l'heure locale et l'heure UTC sont lues l'une après l'autre)
+            if (self.r.manuel_cle - (h.epoch_min - c.depuis as i64)).abs() > 1 {
                 self.r.manuel = None;
                 self.marquer();
             }
         }
-        let (mut base, mut rendu) = match (self.r.manuel, auto) {
-            (Some(m), _) => (m, m.rendu()),
-            (None, Some((fin, rendu, _))) => (fin, rendu),
-            (None, None) => (Etat::JOUR, Etat::JOUR.rendu()),
+        let (mut base, mut rendu, mut pourquoi) = match (self.r.manuel, auto) {
+            (Some(m), _) => (m, m.rendu(), tr!("choix manuel").to_string()),
+            (None, Some((fin, rendu, c))) => (fin, rendu, tr!("niveau auto {h}", h = heure(h.minute - c.depuis))),
+            (None, None) => (Etat::JOUR, Etat::JOUR.rendu(), tr!("automatique coupé").to_string()),
         };
+        let fond = base;
         // profil du jeu au premier plan, sinon scène active
-        let profil = self.premier.as_ref().and_then(|(exe, _)| profil_de(&self.r.profils, exe, self.plein)).map(|p| p.action.clone()).filter(|a| *a != Action::Garder);
-        if let Some(a) = profil.or_else(|| self.scene.clone()) {
+        let profil = self.premier.as_ref().and_then(|(exe, _)| profil_de(&self.r.profils, exe, self.plein).map(|p| (p.action.clone(), cle_exe(exe)))).filter(|(a, _)| *a != Action::Garder);
+        let profil = profil.map(|(a, exe)| (a, tr!("profil {exe}", exe = exe))).or_else(|| self.scene.clone().map(|a| (a, tr!("scène").to_string())));
+        if let Some((a, p)) = profil {
             base = avec_profil(base, &a, &self.r.niveaux);
             rendu = base.rendu();
-        }
-        if let Some(e) = self.apercu {
-            rendu = e.rendu();
+            pourquoi = p;
         }
         if self.pause_fin.is_some_and(|t| t > Instant::now()) {
             rendu = Etat::JOUR.rendu();
+            pourquoi = tr!("pause 1 min").to_string();
         }
-        (base, rendu, auto.map(|a| a.2))
+        (base, rendu, auto.map(|a| a.2), fond, pourquoi)
     }
 
-    /// Envoie à l'écran si quelque chose a changé.
+    fn nom(&self, e: &Etat) -> String {
+        self.r.niveaux.iter().find(|n| n.etat == *e).map_or_else(|| texte_position(e.position(self.orig)), |n| nom_niveau(&n.nom).to_string())
+    }
+
+    /// Calcule l'état voulu ; s'il change, fondu vers lui (sauf urgence), puis une étape.
     pub fn appliquer(&mut self) {
-        let (base, rendu, cible) = self.calcul();
-        if self.dernier != Some(rendu) {
-            self.dernier = Some(rendu);
-            let v = self.ecran.appliquer(&rendu);
-            if v != self.voie {
-                self.voie = v;
-                if v == Voie::Echec {
-                    avis::erreur(tr!("Impossible de régler l'écran"));
-                }
-            }
+        let (base, rendu, cible, _, pourquoi) = self.calcul();
+        let note = format!("{} · {pourquoi}", if self.pause_fin.is_some_and(|t| t > Instant::now()) { tr!("Jour").to_string() } else { self.nom(&base) });
+        if note != self.note {
+            crate::journal::noter(tr!("écran"), &note);
+            self.note = note;
         }
+        if self.voulu != Some(rendu) {
+            self.voulu = Some(rendu);
+            let de = self.affiche.unwrap_or(Etat::JOUR.rendu());
+            let loin = (0..3).any(|i| (de.gain[i] - rendu.gain[i]).abs() > 0.02) || de.retro.unwrap_or(self.orig).abs_diff(rendu.retro.unwrap_or(self.orig)) > 2;
+            self.fondu = (loin && !std::mem::take(&mut self.instant) && self.r.fondu_ms > 0).then(|| (de, Instant::now()));
+        }
+        self.instant = false;
+        self.avancer();
         self.ecrire_etat(&base, &rendu, cible);
     }
 
-    /// Réapplique la rampe même si rien n'a changé (un jeu ou un changement d'affichage l'a
-    /// peut-être remise à zéro). Rien à faire si l'écran est normal.
+    /// Une étape du fondu (ou l'état voulu s'il n'y en a pas).
+    fn avancer(&mut self) {
+        let Some(v) = self.voulu else { return };
+        let r = match self.fondu {
+            Some((de, t0)) => {
+                let t = t0.elapsed().as_secs_f32() / (self.r.fondu_ms as f32 / 1000.0);
+                if t >= 1.0 {
+                    self.fondu = None;
+                    v
+                } else {
+                    // au plus PAS_FONDU étapes, quel que soit le rythme des réveils
+                    let t = (t * PAS_FONDU as f32).floor() / PAS_FONDU as f32;
+                    Rendu::melange(&de, &v, t * t * (3.0 - 2.0 * t), self.orig)
+                }
+            }
+            None => v,
+        };
+        if self.affiche != Some(r) {
+            self.envoyer(r);
+        }
+    }
+
+    fn envoyer(&mut self, r: Rendu) {
+        self.affiche = Some(r);
+        let v = self.ecran.appliquer(&r);
+        if v != self.voie {
+            self.voie = v;
+            if v == Voie::Echec {
+                avis::erreur(tr!("Impossible de régler l'écran"));
+            }
+        }
+    }
+
+    /// Réapplique ce qui est sur l'écran même si rien n'a changé (un jeu ou un changement
+    /// d'affichage l'a peut-être remis à zéro). Rien à faire si l'écran est normal.
     pub fn reappliquer(&mut self) {
-        if self.dernier.is_some_and(|r| !r.neutre()) {
-            self.dernier = None;
-            self.appliquer();
+        self.ecran.recharger();
+        if let Some(r) = self.affiche.filter(|r| !r.neutre()) {
+            self.envoyer(r);
+        }
+    }
+
+    /// Vérifie la rampe tout de suite puis un peu plus tard (le système la remet parfois à zéro
+    /// une ou deux secondes après l'événement).
+    pub fn verifier_bientot(&mut self) {
+        let now = Instant::now();
+        self.verifs.extend([now, now + Duration::from_secs(2), now + Duration::from_secs(6)]);
+    }
+
+    /// La rampe a été remise à zéro par le système : on remet l'état voulu, sans en inventer un.
+    fn verifier(&mut self) {
+        self.verifie = Instant::now();
+        if self.fondu.is_none() && self.affiche.is_some_and(|r| !r.neutre()) && self.refuse != self.affiche && !self.ecran.intact() {
+            self.reappliquer();
+            if self.ecran.intact() {
+                crate::journal::noter(tr!("écran"), tr!("remis à zéro par Windows ou le pilote : réappliqué"));
+            } else {
+                self.refuse = self.affiche;
+            }
         }
     }
 
@@ -185,7 +268,7 @@ impl Module {
 
     /// Une ligne : niveau actuel et prochaine bascule.
     pub fn resume(&mut self) -> String {
-        let (base, _, cible) = self.calcul();
+        let (base, _, cible, _, _) = self.calcul();
         let nom = self.r.niveaux.iter().find(|n| n.etat == base).map_or_else(|| texte_position(base.position(self.orig)), |n| nom_niveau(&n.nom).to_string());
         match (cible, self.r.manuel.is_some()) {
             (Some(c), false) if c.t < 1.0 => tr!("{nom} (transition {t} %)", nom = nom, t = (c.t * 100.0) as u32),
@@ -213,6 +296,13 @@ impl Module {
 
     pub fn base(&mut self) -> Etat {
         self.calcul().0
+    }
+
+    /// Niveau automatique ou choisi, sans profil de jeu ni scène (les LED le suivent : un jeu
+    /// au premier plan ne doit pas les rallumer).
+    pub fn niveau_de_fond(&mut self) -> Option<String> {
+        let f = self.calcul().3;
+        self.r.niveaux.iter().find(|n| n.etat == f).map(|n| n.nom.clone())
     }
 
     /// Position du curseur unique (3 à 200 : luminosité puis rétroéclairage).
@@ -249,12 +339,16 @@ impl Module {
         texte_position(e.position(self.orig))
     }
 
+    /// Tout de suite, sans fondu.
     pub fn urgence(&mut self) -> String {
-        self.apercu = None;
         self.scene = None;
+        self.instant = true;
+        self.fondu = None;
         self.choisir(Etat::JOUR);
-        self.dernier = None; // réapplique même si rien n'a changé (l'urgence a pu passer à côté)
-        self.appliquer();
+        // renvoyé même si rien n'a changé (l'urgence a pu passer à côté)
+        if let Some(r) = self.voulu {
+            self.envoyer(r);
+        }
         tr!("Écran remis à la normale").into()
     }
 
@@ -313,13 +407,11 @@ impl Module {
             return; // notre panneau ne compte pas
         }
         self.plein = tray::plein_ecran(hwnd);
-        let jeu = profil_de(&self.r.profils, &exe, true).is_some();
         self.premier = Some((exe, hwnd));
         self.appliquer();
-        if jeu {
-            // les jeux remettent souvent la rampe à zéro en démarrant
-            self.reappliquer_a = Some(Instant::now() + Duration::from_secs(3));
-        }
+        // les jeux remettent souvent la rampe à zéro en démarrant
+        let now = Instant::now();
+        self.verifs.extend([now + Duration::from_secs(1), now + Duration::from_secs(4)]);
     }
 
     /// Réveils : transition en cours, pause, plein écran surveillé, réapplication, enregistrement.
@@ -339,15 +431,19 @@ impl Module {
                 reveil = reveil.min(t - Instant::now());
             }
         }
-        if let Some(t) = self.reappliquer_a {
-            if t <= Instant::now() {
-                self.reappliquer_a = None;
-                self.reappliquer();
-            } else {
-                reveil = reveil.min(t - Instant::now());
-            }
+        let now = Instant::now();
+        let du = self.verifs.len();
+        self.verifs.retain(|t| *t > now);
+        if self.verifs.len() < du || self.verifie.elapsed() >= Duration::from_secs(30) {
+            self.verifier();
+        }
+        if let Some(t) = self.verifs.iter().min() {
+            reveil = reveil.min(*t - now);
         }
         self.appliquer();
+        if self.fondu.is_some() {
+            reveil = reveil.min(Duration::from_millis((self.r.fondu_ms / PAS_FONDU).max(15) as u64));
+        }
         if let (Some(c), None) = (self.calcul().2, self.r.manuel) {
             if c.t < 1.0 {
                 reveil = reveil.min(Duration::from_secs(5));
@@ -376,9 +472,17 @@ impl Module {
         }
     }
 
-    /// Fin propre : écran remis à la normale.
+    /// Fin propre : écran remis à la normale, en fondu.
     pub fn quitter(&mut self) {
         self.flush();
+        let de = self.affiche.unwrap_or(Etat::JOUR.rendu());
+        if !de.neutre() && self.r.fondu_ms > 0 {
+            for i in 1..PAS_FONDU {
+                let t = i as f32 / PAS_FONDU as f32;
+                self.ecran.appliquer(&Rendu::melange(&de, &Etat::JOUR.rendu(), t * t * (3.0 - 2.0 * t), self.orig));
+                std::thread::sleep(Duration::from_millis((self.r.fondu_ms / PAS_FONDU) as u64));
+            }
+        }
         self.ecran.appliquer(&Etat::JOUR.rendu());
         let _ = std::fs::remove_file(dossier().join("etat.json"));
     }
@@ -425,16 +529,11 @@ impl Module {
     }
 
     fn agir(&mut self, a: Act) {
+        crate::journal::cause(tr!("onglet Écran"));
         match a {
             Act::Choisir(e) => self.choisir(e),
             Act::Niveau(i) => drop(self.niveau(i)),
             Act::Cmd(c) => avis::info(self.commande(c)),
-            Act::Apercu(e) => {
-                if self.apercu != e {
-                    self.apercu = e;
-                    self.appliquer();
-                }
-            }
             Act::Sale => {
                 self.marquer();
                 self.appliquer();
@@ -442,33 +541,21 @@ impl Module {
         }
     }
 
-    /// Fin du survol des niveaux (panneau fermé) : plus d'aperçu.
-    pub fn fin_apercu(&mut self) {
-        self.agir(Act::Apercu(None));
-    }
-
     fn dessiner(&mut self, ui: &mut Ui, pal: &Colors, act: &mut Vec<Act>) {
         let largeur = ui.available_width().min(720.0);
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         let base = self.base();
-        // niveaux : clic = choisir, survol = aperçu
-        let mut survol = None;
+        // niveaux : seul le clic change l'écran (pas d'aperçu au survol : trop brusque)
         ui.horizontal(|ui| {
             let n = self.r.niveaux.len().max(1) as f32;
             let w = (largeur - 8.0 * (n - 1.0)) / n;
             for (i, niv) in self.r.niveaux.iter().enumerate() {
                 let r = ui.add_sized([w, 40.0], egui::Button::selectable(niv.etat == base, nom_niveau(&niv.nom)));
-                if r.hovered() {
-                    survol = Some(niv.etat);
-                }
                 if r.clicked() {
                     act.push(Act::Niveau(i));
                 }
             }
         });
-        if survol != self.apercu {
-            act.push(Act::Apercu(survol));
-        }
         // curseur unique
         let mut p = base.position(self.orig) as f32;
         let r = crate::dessin::curseur(ui, &mut p, 3.0..=200.0, largeur);
@@ -545,6 +632,14 @@ impl Module {
             sale |= ui.add(egui::DragValue::new(&mut a.transition_min).range(0..=120).suffix(" min")).changed();
             sale |= ui.checkbox(&mut a.tardif, tr!("Après minuit")).on_hover_text(tr!("Encore plus sombre après minuit")).changed();
         });
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(tr!("Fondu")).color(pal.muted));
+            let mut s = self.r.fondu_ms as f32 / 1000.0;
+            if ui.add(egui::DragValue::new(&mut s).range(0.0..=5.0).speed(0.05).fixed_decimals(1).suffix(" s")).on_hover_text(tr!("Passage doux d'un niveau, d'une scène ou d'une couleur des LED à l'autre (0 : immédiat). L'urgence reste immédiate.")).changed() {
+                self.r.fondu_ms = (s * 1000.0).round() as u32;
+                sale = true;
+            }
+        });
         socle::ui::section_header(ui, pal, tr!("NIVEAUX"));
         for n in self.r.niveaux.iter_mut().skip(1) {
             ui.horizontal(|ui| {
@@ -576,6 +671,9 @@ mod tests {
         fn appliquer(&mut self, r: &Rendu) -> Voie {
             self.0.borrow_mut().appliquer(r)
         }
+        fn intact(&self) -> bool {
+            self.0.borrow().intact()
+        }
     }
 
     fn app() -> (Module, std::rc::Rc<std::cell::RefCell<Faux>>) {
@@ -583,8 +681,42 @@ mod tests {
         let f = std::rc::Rc::new(std::cell::RefCell::new(Faux::default()));
         let mut r = Reglages::default();
         r.auto.actif = false;
+        r.fondu_ms = 0;
         let a = Module::new(Box::new(Partage(f.clone())), r);
         (a, f)
+    }
+
+    #[test]
+    fn fondu_doux_urgence_immediate_et_remise_a_zero() {
+        let (mut a, f) = app();
+        a.r.fondu_ms = 300;
+        let n = f.borrow().appels;
+        a.niveau(2);
+        // première étape seulement : encore presque neutre
+        assert!(f.borrow().dernier.unwrap().gain[2] > 0.9);
+        let mut reveil = None;
+        for _ in 0..200 {
+            reveil = a.tick();
+            if a.fondu.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(reveil.is_some() && a.fondu.is_none());
+        let r = f.borrow().dernier.unwrap();
+        assert_eq!((r.retro, r.gain[2]), (Some(0), 0.0));
+        let etapes = f.borrow().appels - n;
+        assert!((5..=40).contains(&etapes), "{etapes} étapes");
+        // le système remet la rampe à zéro : l'état voulu revient, rien d'autre
+        f.borrow_mut().efface = true;
+        a.verifier_bientot();
+        a.tick();
+        assert!(!f.borrow().efface);
+        assert_eq!(f.borrow().dernier.unwrap(), r);
+        // l'urgence : d'un coup
+        a.urgence();
+        assert!(f.borrow().dernier.unwrap().neutre() && a.fondu.is_none());
+        assert!(crate::journal::lignes().iter().any(|l| l.contains("réappliqué")));
     }
 
     #[test]

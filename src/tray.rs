@@ -30,14 +30,31 @@ pub enum Event {
     PremierPlan(u32, String, isize),
     /// un processus surveillé par `attendre_fin` s'est terminé
     Fin(u32),
-    /// résolution ou écran changé (WM_DISPLAYCHANGE)
-    Affichage,
+    /// le système a pu remettre l'écran ou les LED à zéro
+    Systeme(Systeme),
     /// LED : nouvel état du fil OpenRGB
     Led,
     /// session verrouillée (vrai) ou déverrouillée
     Session(bool),
     /// clic sur le rappel du soir : 0 = « Encore 10 min », 1 = rituel
     Rappel(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Systeme {
+    /// sortie de veille (WM_POWERBROADCAST)
+    Veille,
+    /// écran rallumé (GUID_CONSOLE_DISPLAY_STATE)
+    EcranAllume,
+    /// résolution ou écran changé (WM_DISPLAYCHANGE)
+    Affichage,
+}
+
+/// GUID_CONSOLE_DISPLAY_STATE : écran éteint (0), allumé (1), atténué (2).
+const ETAT_ECRAN: windows_sys::core::GUID = windows_sys::core::GUID::from_u128(0x6fe69556_704a_47a0_8f24_c28d936fda47);
+
+fn meme_guid(a: &windows_sys::core::GUID, b: &windows_sys::core::GUID) -> bool {
+    (a.data1, a.data2, a.data3, a.data4) == (b.data1, b.data2, b.data3, b.data4)
 }
 
 /// Une ligne du menu de l'icône. `id == 0` : séparateur.
@@ -323,8 +340,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_DISPLAYCHANGE => {
-            send(Event::Affichage);
+            send(Event::Systeme(Systeme::Affichage));
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        WM_POWERBROADCAST => {
+            match wp as u32 {
+                PBT_APMRESUMEAUTOMATIC => send(Event::Systeme(Systeme::Veille)),
+                PBT_POWERSETTINGCHANGE => {
+                    let p = lp as *const windows_sys::Win32::System::Power::POWERBROADCAST_SETTING;
+                    // écran rallumé (l'état est envoyé une fois à l'inscription : sans effet)
+                    if !p.is_null() && unsafe { meme_guid(&(*p).PowerSetting, &ETAT_ECRAN) && (*p).DataLength >= 4 && (*p).Data[0] == 1 } {
+                        send(Event::Systeme(Systeme::EcranAllume));
+                    }
+                }
+                _ => {}
+            }
+            1
         }
         _ => {
             // l'Explorateur a redémarré : remettre l'icône
@@ -444,6 +475,7 @@ pub fn start(sink: Sink) {
             }
             HWND_TRAY.store(hwnd as isize, Ordering::Relaxed);
             windows_sys::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(hwnd, windows_sys::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION);
+            windows_sys::Win32::System::Power::RegisterPowerSettingNotification(hwnd, &ETAT_ECRAN, 0 /* DEVICE_NOTIFY_WINDOW_HANDLE */);
             icon(hwnd, true);
             PostMessageW(hwnd, WM_SET_HOTKEY, 0, 0);
             PostMessageW(hwnd, WM_SET_PARLER, 0, 0);

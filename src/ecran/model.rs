@@ -326,6 +326,8 @@ pub struct Reglages {
     pub report_fin: i64,
     pub demarrage_windows: bool,
     pub sombre: Option<bool>,
+    /// durée des fondus (écran et LED), en ms ; 0 : immédiat
+    pub fondu_ms: u32,
 }
 
 impl Default for Reglages {
@@ -340,6 +342,7 @@ impl Default for Reglages {
             report_fin: 0,
             demarrage_windows: true,
             sombre: None,
+            fondu_ms: 2000,
         }
     }
 }

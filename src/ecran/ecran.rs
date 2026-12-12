@@ -18,6 +18,13 @@ pub trait Ecran {
     /// rétroéclairage de l'utilisateur, en % de la plage (None : pas de DDC/CI)
     fn retro_orig(&self) -> Option<u8>;
     fn appliquer(&mut self, r: &Rendu) -> Voie;
+    /// La rampe posée est-elle encore là ? (Windows ou le pilote la remettent parfois à zéro :
+    /// déverrouillage, écran rallumé, jeu en plein écran, sortie de veille.)
+    fn intact(&self) -> bool {
+        true
+    }
+    /// Écrans branchés ou débranchés : relire leur liste.
+    fn recharger(&mut self) {}
 }
 
 /// Écran factice : tests et mode test (règle n° 0, jamais le vrai écran).
@@ -26,6 +33,8 @@ pub struct Faux {
     pub dernier: Option<Rendu>,
     pub appels: usize,
     pub voie: Option<Voie>,
+    /// essais : la rampe a été remise à zéro par « le système »
+    pub efface: bool,
 }
 
 impl Ecran for Faux {
@@ -35,7 +44,11 @@ impl Ecran for Faux {
     fn appliquer(&mut self, r: &Rendu) -> Voie {
         self.dernier = Some(*r);
         self.appels += 1;
+        self.efface = false;
         self.voie.unwrap_or(Voie::Gamma)
+    }
+    fn intact(&self) -> bool {
+        !self.efface
     }
 }
 
@@ -53,7 +66,7 @@ mod win {
     use windows_sys::Win32::Devices::Display::*;
     use windows_sys::Win32::Foundation::*;
     use windows_sys::Win32::Graphics::Gdi::*;
-    use windows_sys::Win32::UI::ColorSystem::SetDeviceGammaRamp;
+    use windows_sys::Win32::UI::ColorSystem::{GetDeviceGammaRamp, SetDeviceGammaRamp};
     use windows_sys::Win32::UI::Magnification::*;
 
     fn wide(s: &str) -> Vec<u16> {
@@ -97,6 +110,24 @@ mod win {
             }
         }
         1
+    }
+
+    unsafe extern "system" fn rappel_nom(h: HMONITOR, _dc: HDC, _r: *mut RECT, d: LPARAM) -> windows_sys::core::BOOL {
+        let noms = unsafe { &mut *(d as *mut Vec<Vec<u16>>) };
+        let mut mi: MONITORINFOEXW = unsafe { std::mem::zeroed() };
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if unsafe { GetMonitorInfoW(h, &mut mi as *mut _ as *mut MONITORINFO) } != 0 {
+            let n = mi.szDevice.iter().position(|&c| c == 0).unwrap_or(32);
+            noms.push(mi.szDevice[..=n.min(31)].to_vec());
+        }
+        1
+    }
+
+    /// Noms des écrans seulement (sans ouvrir le DDC/CI).
+    fn noms() -> Vec<Vec<u16>> {
+        let mut v: Vec<Vec<u16>> = vec![];
+        unsafe { EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(rappel_nom), &mut v as *mut _ as LPARAM) };
+        v
     }
 
     fn enumerer() -> Moniteurs {
@@ -150,6 +181,8 @@ mod win {
         ddc: Option<mpsc::Sender<Option<u8>>>,
         loupe: bool,
         garde_posee: bool,
+        /// dernière rampe posée par la voie gamma
+        rampe: Option<[u16; 768]>,
     }
 
     impl Win {
@@ -189,7 +222,7 @@ mod win {
                 });
                 tx
             });
-            Win { noms: m.noms, phys: m.phys, ddc, loupe: false, garde_posee: false }
+            Win { noms: m.noms, phys: m.phys, ddc, loupe: false, garde_posee: false, rampe: None }
         }
 
         fn loupe(&mut self, gain: Option<[f32; 3]>) -> bool {
@@ -240,9 +273,11 @@ mod win {
             if let Some(tx) = &self.ddc {
                 let _ = tx.send(r.retro);
             }
-            let rendu_logiciel = Rendu { retro: None, ..*r };
-            let voie = if rampe_partout(&self.noms, &rendu_logiciel.rampe()) {
+            let rampe = Rendu { retro: None, ..*r }.rampe();
+            self.rampe = None;
+            let voie = if rampe_partout(&self.noms, &rampe) {
                 self.loupe(None);
+                self.rampe = Some(rampe);
                 Voie::Gamma
             } else {
                 rampe_partout(&self.noms, &Rendu { retro: None, gain: [1.0; 3] }.rampe());
@@ -253,6 +288,28 @@ mod win {
                 self.garde_posee = false;
             }
             voie
+        }
+
+        fn intact(&self) -> bool {
+            let Some(r) = &self.rampe else { return true };
+            self.noms.iter().all(|n| unsafe {
+                let dc = CreateDCW(n.as_ptr(), std::ptr::null(), std::ptr::null(), std::ptr::null());
+                if dc.is_null() {
+                    return true;
+                }
+                let mut lue = [0u16; 768];
+                let ok = GetDeviceGammaRamp(dc, lue.as_mut_ptr() as *mut _) != 0;
+                DeleteDC(dc);
+                // les pilotes arrondissent un peu : seul un vrai écart compte
+                !ok || lue.iter().zip(r.iter()).all(|(a, b)| a.abs_diff(*b) <= 1024)
+            })
+        }
+
+        fn recharger(&mut self) {
+            let n = noms();
+            if !n.is_empty() {
+                self.noms = n;
+            }
         }
     }
 

@@ -218,7 +218,16 @@ pub enum Demande {
 /// Paquets (id, données) pour amener `a` à `d`. Met aussi `a` à jour (mode actif, couleurs).
 /// Un appareil sans le mode demandé prend la couleur (sinon il resterait tel quel, éteint
 /// par exemple, quand un mode propre à la carte graphique est choisi pour tout).
-pub fn plan(a: &mut Appareil, d: &Demande, origine: Option<&Appareil>) -> Vec<(u32, Vec<u8>)> {
+/// `k` (0 à 1) : intensité pendant un fondu ; couleurs multipliées, ou luminosité du mode
+/// quand il ne prend pas de couleur.
+pub fn plan(a: &mut Appareil, d: &Demande, origine: Option<&Appareil>, k: f32) -> Vec<(u32, Vec<u8>)> {
+    let k = k.clamp(0.0, 1.0);
+    let fois = |c: &[u8; 3]| c.map(|x| (x as f32 * k).round() as u8);
+    let d = &match d {
+        Demande::Couleur(c) => Demande::Couleur(fois(c)),
+        Demande::Mode(n, c) => Demande::Mode(n.clone(), fois(c)),
+        d => d.clone(),
+    };
     let couleur_seule = |a: &mut Appareil, c: [u8; 3]| -> Vec<(u32, Vec<u8>)> {
         // mode fixe d'abord (tenu par le matériel), sinon Direct, sinon le premier à couleurs
         let i = ["static", "direct", "custom"].iter().find_map(|n| a.mode(n).filter(|&i| a.modes[i].flags & (PAR_LED | COULEUR_MODE) != 0)).or_else(|| a.modes.iter().position(|m| m.flags & (PAR_LED | COULEUR_MODE) != 0));
@@ -240,7 +249,13 @@ pub fn plan(a: &mut Appareil, d: &Demande, origine: Option<&Appareil>) -> Vec<(u
             Some(i) if a.modes[i].flags & (PAR_LED | COULEUR_MODE) != 0 => avec_couleur(a, i, *c),
             Some(i) => {
                 a.actif = i as i32;
-                vec![(MAJ_MODE, mode_data(i, &a.modes[i]))]
+                // luminosité de l'utilisateur (notée avant notre premier changement), × k
+                let haut = origine.and_then(|o| o.modes.get(i)).map_or(a.modes[i].lum_max, |o| o.lum);
+                let m = &mut a.modes[i];
+                if m.flags & LUMINOSITE != 0 {
+                    m.lum = (m.lum_min as f32 + (haut as f32 - m.lum_min as f32) * k).round().max(0.0) as u32;
+                }
+                vec![(MAJ_MODE, mode_data(i, m))]
             }
             None => couleur_seule(a, *c),
         },
@@ -423,7 +438,7 @@ mod tests {
     fn plans() {
         // couleur : mode fixe (couleur du mode) plutôt que Direct
         let mut a = ram();
-        let p = plan(&mut a, &Demande::Couleur([255, 0, 0]), None);
+        let p = plan(&mut a, &Demande::Couleur([255, 0, 0]), None, 1.0);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].0, MAJ_MODE);
         assert_eq!(a.actif, 1);
@@ -433,30 +448,30 @@ mod tests {
         assert_eq!(i32::from_le_bytes(p[0].1[4..8].try_into().unwrap()), 1);
         // éteint : le mode Off
         let mut a = ram();
-        assert_eq!(plan(&mut a, &Demande::Eteint, None)[0].1[4..8], 3i32.to_le_bytes());
+        assert_eq!(plan(&mut a, &Demande::Eteint, None, 1.0)[0].1[4..8], 3i32.to_le_bytes());
         // sans Off ni Static : Direct en noir, couleurs de chaque LED
         let mut k = clavier();
-        let p = plan(&mut k, &Demande::Eteint, None);
+        let p = plan(&mut k, &Demande::Eteint, None, 1.0);
         assert_eq!(p.iter().map(|x| x.0).collect::<Vec<_>>(), [MAJ_MODE, MAJ_LEDS]);
         assert_eq!(p[1].1, leds_data(&[0, 0, 0]));
         // mode absent : la couleur ; mode sans couleur : juste le mode
-        let p = plan(&mut k, &Demande::Mode("Rainbow Wave".into(), [1, 2, 3]), None);
+        let p = plan(&mut k, &Demande::Mode("Rainbow Wave".into(), [1, 2, 3]), None, 1.0);
         assert_eq!(p[1].1, leds_data(&[rgb([1, 2, 3]); 3]));
         let mut a = ram();
-        assert_eq!(plan(&mut a, &Demande::Mode("rainbow wave".into(), [1, 2, 3]), None).len(), 1);
+        assert_eq!(plan(&mut a, &Demande::Mode("rainbow wave".into(), [1, 2, 3]), None, 1.0).len(), 1);
         // origine : mode et couleurs d'avant
         let o = clavier();
         let mut k = clavier();
-        plan(&mut k, &Demande::Couleur([9, 9, 9]), None);
-        let p = plan(&mut k, &Demande::Origine([0, 0, 0]), Some(&o));
+        plan(&mut k, &Demande::Couleur([9, 9, 9]), None, 1.0);
+        let p = plan(&mut k, &Demande::Origine([0, 0, 0]), Some(&o), 1.0);
         assert_eq!(p[1].1, leds_data(&o.couleurs));
         assert_eq!(k, o);
         // origine inconnue (Direct tout noir) : la couleur de secours, pas le noir
         let mut o = ram();
         o.actif = 0;
         let mut a = o.clone();
-        plan(&mut a, &Demande::Eteint, None);
-        plan(&mut a, &Demande::Origine([5, 6, 7]), Some(&o));
+        plan(&mut a, &Demande::Eteint, None, 1.0);
+        plan(&mut a, &Demande::Origine([5, 6, 7]), Some(&o), 1.0);
         assert_eq!(a.modes[1].couleurs, vec![rgb([5, 6, 7])]);
     }
 }

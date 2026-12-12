@@ -13,6 +13,10 @@ use sdk::Demande;
 use serde::{Deserialize, Serialize};
 use socle::theme::Palette as Colors;
 use socle::tr;
+use std::time::{Duration, Instant};
+
+/// Étapes d'un fondu des LED (OpenRGB, pompe, lampes) : peu, le SMBus est lent.
+const PAS_FONDU: u32 = 16;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Effet {
@@ -104,15 +108,26 @@ impl Default for Reglages {
 pub struct Module {
     pub r: Reglages,
     sale: bool,
-    /// raccourci, CLI, urgence : `Some(false)` éteint, `Some(true)` état normal. Jusqu'au
-    /// prochain changement de niveau de l'écran.
+    /// raccourci, CLI, urgence : `Some(false)` éteint jusqu'à ce que l'utilisateur rallume
+    /// (rien d'automatique ne les rallume) ; `Some(true)` état normal jusqu'au prochain niveau
+    /// de l'écran.
     pub force: Option<bool>,
     pub scene: Option<Effet>,
     pub jeu: Option<Effet>,
     /// l'utilisateur est absent : LED tamisées (jamais rallumées si l'écran les veut éteintes)
     pub absent: bool,
     niveau: Option<String>,
+    /// état à atteindre, et ce qui a été envoyé (pendant un fondu : l'étape en cours)
+    cible: Option<Voulu>,
     envoye: Option<Voulu>,
+    /// fondu en cours : (départ, début)
+    anim: Option<(Voulu, Instant)>,
+    /// durée des fondus (réglage de l'onglet Écran)
+    pub fondu: Duration,
+    /// prochain envoi sans fondu (urgence)
+    instant: bool,
+    /// dernier état noté au journal
+    note: String,
     lien: Option<fil::Lien>,
 }
 
@@ -126,7 +141,11 @@ impl Module {
         // règle n° 0 : en essai, jamais le vrai serveur (seulement un faux, par `CENTRE_OPENRGB`)
         let port = if test { std::env::var("CENTRE_OPENRGB").ok().and_then(|p| p.parse().ok()) } else { Some(r.port) };
         let lien = port.map(|port| fil::Lien::demarrer(fil::Options { port, tache: (!test).then(|| r.tache.clone()), lampes: r.windows && !test, pompe: r.pompe && !test, signal: reveil }));
-        Module { r, sale: false, force: None, scene: None, jeu: None, absent: false, niveau: None, envoye: None, lien }
+        Module::avec(r, lien)
+    }
+
+    fn avec(r: Reglages, lien: Option<fil::Lien>) -> Self {
+        Module { r, sale: false, force: None, scene: None, jeu: None, absent: false, niveau: None, cible: None, envoye: None, anim: None, fondu: Duration::from_secs(2), instant: false, note: String::new(), lien }
     }
 
     fn avec_ecran(&self) -> AvecEcran {
@@ -135,16 +154,17 @@ impl Module {
 
     /// L'effet sur tout, et d'où il vient.
     pub fn effectif(&self) -> (Option<Effet>, String) {
-        match self.force {
-            Some(false) => return (Some(Effet::Eteint), tr!("raccourci").into()),
-            Some(true) => return (self.r.normal.clone(), tr!("normal").into()),
-            None => {}
+        if self.force == Some(false) {
+            return (Some(Effet::Eteint), tr!("éteintes à la main").into());
         }
         if let Some(e) = &self.jeu {
             return (Some(e.clone()), tr!("jeu au premier plan").into());
         }
         if let Some(e) = &self.scene {
             return (Some(e.clone()), tr!("scène").into());
+        }
+        if self.force == Some(true) {
+            return (self.r.normal.clone(), tr!("rallumées à la main").into());
         }
         let n = self.niveau.as_deref().map(crate::ecran::panneau::nom_niveau).unwrap_or_default();
         if self.absent && self.avec_ecran() != AvecEcran::Eteint {
@@ -161,29 +181,64 @@ impl Module {
         let (e, _) = self.effectif();
         // réglages par appareil : seulement dans l'état normal
         let appareils = if e == self.r.normal { self.r.appareils.iter().map(|(k, e)| (k.clone(), e.demande(self.r.couleur))).collect() } else { vec![] };
-        Voulu { tout: e.map(|e| e.demande(self.r.couleur)), appareils, secours: self.r.couleur, tailles: self.r.tailles.clone() }
+        Voulu { tout: e.map(|e| e.demande(self.r.couleur)), appareils, secours: self.r.couleur, tailles: self.r.tailles.clone(), sombre: 0 }
     }
 
     pub fn allumees(&self) -> bool {
         self.effectif().0 != Some(Effet::Eteint)
     }
 
-    /// Niveau de l'écran (nom, s'il tombe juste sur un niveau), puis envoi si l'état change.
-    pub fn tick(&mut self, niveau: Option<&str>) {
+    /// Niveau de fond de l'écran (nom, s'il tombe juste sur un niveau), puis envoi si l'état
+    /// change : en fondu, une étape à la fois. Renvoie le prochain réveil pendant un fondu.
+    pub fn tick(&mut self, niveau: Option<&str>) -> Option<Duration> {
         if let Some(n) = niveau.filter(|n| self.niveau.as_deref() != Some(*n)) {
-            if self.niveau.is_some() {
+            // un nouveau niveau reprend la main sur « rallumées à la main » ; jamais sur
+            // « éteintes à la main » (rien d'automatique ne rallume les LED)
+            if self.niveau.is_some() && self.force == Some(true) {
                 self.force = None;
             }
             self.niveau = Some(n.to_string());
         }
+        let (e, pourquoi) = self.effectif();
+        let note = format!("{} · {pourquoi}", e.map_or_else(|| tr!("laissées à OpenRGB").to_string(), |e| e.nom()));
+        if note != self.note {
+            crate::journal::noter("LED", &note);
+            self.note = note;
+        }
         let v = self.voulu();
-        if self.envoye.as_ref() != Some(&v) {
-            if let Some(l) = &self.lien {
-                l.envoyer(v.clone());
+        if self.cible.as_ref() != Some(&v) {
+            let instant = std::mem::take(&mut self.instant) || self.fondu.is_zero();
+            self.anim = self.envoye.clone().filter(|de| !instant && de.tout.is_some() && v.tout.is_some()).map(|de| (de, Instant::now()));
+            self.cible = Some(v.clone());
+        }
+        self.instant = false;
+        let (etape, reveil) = match &self.anim {
+            Some((de, t0)) if t0.elapsed() < self.fondu => {
+                // au plus PAS_FONDU étapes, quel que soit le rythme des réveils
+                let t = (t0.elapsed().as_secs_f32() / self.fondu.as_secs_f32() * PAS_FONDU as f32).floor() / PAS_FONDU as f32;
+                (entre(de, &v, t), Some((self.fondu / PAS_FONDU).max(Duration::from_millis(60))))
             }
-            self.envoye = Some(v);
+            _ => {
+                self.anim = None;
+                (v, None)
+            }
+        };
+        if self.envoye.as_ref() != Some(&etape) {
+            if let Some(l) = &self.lien {
+                l.envoyer(etape.clone());
+            }
+            self.envoye = Some(etape);
         }
         self.flush();
+        reveil
+    }
+
+    /// Tout renvoyer (sortie de veille, démarrage) : le matériel ou un autre logiciel a pu
+    /// changer les couleurs sans qu'OpenRGB le sache.
+    pub fn renvoyer(&self) {
+        if let Some(l) = &self.lien {
+            l.relire();
+        }
     }
 
     pub fn flush(&mut self) {
@@ -218,9 +273,11 @@ impl Module {
         tr!("LED : {e}", e = Effet::Couleur(c).texte())
     }
 
-    /// Ctrl+Alt+Pause : l'état normal, quoi qu'en disent l'écran ou la scène.
+    /// Ctrl+Alt+Pause : l'état normal, tout de suite, quoi qu'en disent l'écran, la scène ou le jeu.
     pub fn urgence(&mut self) {
         self.scene = None;
+        self.jeu = None;
+        self.instant = true;
         self.force = Some(true);
         // l'écran revient lui aussi : ce changement de niveau ne doit pas annuler l'urgence
         self.niveau = None;
@@ -234,20 +291,21 @@ impl Module {
         self.scene = e;
     }
 
+    /// Le jeu au premier plan (sa fiche) : automatique, il ne rallume pas des LED éteintes à
+    /// la main.
     pub fn effet_jeu(&mut self, e: Option<Effet>) {
-        if e.is_some() && e != self.jeu {
-            self.force = None;
-        }
         self.jeu = e;
     }
 
-    /// Fin du Centre : l'état normal (ou celui d'avant le Centre) revient.
+    /// Fin du Centre : les LED restent comme elles sont (un redémarrage du Centre, une mise à
+    /// jour, ne doit pas les rallumer en pleine nuit) ; un fondu en cours finit d'un coup.
     pub fn quitter(&mut self) {
         self.flush();
-        (self.force, self.scene, self.jeu, self.niveau) = (Some(true), None, None, None);
-        let v = self.voulu();
+        let v = self.cible.clone();
         if let Some(l) = self.lien.as_mut() {
-            l.envoyer(v);
+            if let Some(v) = v {
+                l.envoyer(v);
+            }
             l.arreter();
         }
     }
@@ -377,7 +435,7 @@ impl Module {
                 normal = Some(Some(Effet::Couleur(self.r.couleur)));
             }
             let allume = self.allumees();
-            if ui.add(egui::Button::selectable(!allume, if allume { tr!("Tout éteindre") } else { tr!("Rallumer") })).on_hover_text(tr!("Ctrl+Alt+L, jusqu'au prochain niveau de l'écran")).clicked() {
+            if ui.add(egui::Button::selectable(!allume, if allume { tr!("Tout éteindre") } else { tr!("Rallumer") })).on_hover_text(tr!("Ctrl+Alt+L : éteintes jusqu'à ce que vous les rallumiez")).clicked() {
                 self.force = Some(!allume);
             }
             if ui.add(egui::Button::selectable(self.r.normal.is_none(), tr!("Laisser OpenRGB"))).on_hover_text(tr!("Le Centre ne touche plus aux LED (sauf écran, scènes et jeux) et rend leur état d'avant")).clicked() {
@@ -517,12 +575,69 @@ fn genre(g: i32) -> &'static str {
     }
 }
 
+/// Une étape de fondu de `de` vers `vers` (t de 0 à 1). Couleurs (ou éteint) des deux côtés :
+/// mélange direct. Sinon (un mode matériel) : `de` baisse jusqu'au noir, puis `vers` monte.
+fn entre(de: &Voulu, vers: &Voulu, t: f32) -> Voulu {
+    let couleur = |v: &Voulu| match (&v.tout, v.appareils.is_empty()) {
+        (Some(Demande::Couleur(c)), true) => Some(*c),
+        (Some(Demande::Eteint), true) => Some([0; 3]),
+        _ => None,
+    };
+    let t = t.clamp(0.0, 1.0);
+    if let (Some(a), Some(b)) = (couleur(de), couleur(vers)) {
+        let c = [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8);
+        return Voulu { tout: Some(Demande::Couleur(c)), appareils: vec![], ..vers.clone() };
+    }
+    let eteint = |v: &Voulu| v.tout == Some(Demande::Eteint);
+    let (v, k) = if eteint(de) {
+        (vers, t)
+    } else if eteint(vers) {
+        (de, 1.0 - t)
+    } else if t < 0.5 {
+        (de, 1.0 - 2.0 * t)
+    } else {
+        (vers, 2.0 * t - 1.0)
+    };
+    Voulu { sombre: ((1.0 - k) * 100.0).round() as u8, ..v.clone() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn m() -> Module {
-        Module { r: Reglages::default(), sale: false, force: None, scene: None, jeu: None, absent: false, niveau: None, envoye: None, lien: None }
+        let mut m = Module::avec(Reglages::default(), None);
+        m.fondu = Duration::ZERO;
+        m
+    }
+
+    #[test]
+    fn fondus() {
+        let c = |c: [u8; 3]| Voulu { tout: Some(Demande::Couleur(c)), ..Default::default() };
+        let eteint = Voulu { tout: Some(Demande::Eteint), ..Default::default() };
+        let arc = Voulu { tout: Some(Demande::Mode("Rainbow".into(), [0; 3])), ..Default::default() };
+        assert_eq!(entre(&c([200, 0, 100]), &c([0, 0, 0]), 0.5).tout, Some(Demande::Couleur([100, 0, 50])));
+        assert_eq!(entre(&eteint, &c([60, 0, 0]), 0.5).tout, Some(Demande::Couleur([30, 0, 0])));
+        // un mode : il baisse puis l'autre monte
+        let x = entre(&arc, &c([0, 0, 255]), 0.25);
+        assert_eq!((x.tout, x.sombre), (arc.tout.clone(), 50));
+        let x = entre(&arc, &c([0, 0, 255]), 0.75);
+        assert_eq!((x.tout, x.sombre), (Some(Demande::Couleur([0, 0, 255])), 50));
+        assert_eq!(entre(&arc, &eteint, 0.9).sombre, 90);
+        assert_eq!(entre(&eteint, &arc, 0.9).sombre, 10);
+        // le module : réveils pendant le fondu, puis plus rien ; l'urgence est immédiate
+        let mut l = m();
+        l.fondu = Duration::from_millis(200);
+        l.r.normal = Some(Effet::Couleur([0, 0, 255]));
+        assert_eq!(l.tick(Some("Jour")), None, "premier envoi : direct");
+        assert!(l.tick(Some("Nuit")).is_some());
+        assert_ne!(l.envoye, l.cible);
+        std::thread::sleep(Duration::from_millis(220));
+        assert_eq!(l.tick(Some("Nuit")), None);
+        assert_eq!(l.envoye.as_ref().unwrap().tout, Some(Demande::Eteint));
+        l.urgence();
+        assert_eq!(l.tick(Some("Nuit")), None);
+        assert_eq!(l.envoye.as_ref().unwrap().tout, Some(Demande::Couleur([0, 0, 255])));
     }
 
     #[test]
@@ -545,7 +660,7 @@ mod tests {
         assert_eq!(l.voulu().appareils, vec![("ram".to_string(), Demande::Mode("Rainbow".into(), [0, 120, 255]))]);
         // Soir : rouge tamisé partout (réglages par appareil mis de côté)
         l.tick(Some("Soir"));
-        assert_eq!(l.voulu(), Voulu { tout: Some(Demande::Couleur([60, 0, 0])), appareils: vec![], secours: [0, 120, 255], tailles: vec![] });
+        assert_eq!(l.voulu(), Voulu { tout: Some(Demande::Couleur([60, 0, 0])), appareils: vec![], secours: [0, 120, 255], tailles: vec![], sombre: 0 });
         // Nuit et Grotte : éteint ; le raccourci rallume jusqu'au niveau suivant
         l.tick(Some("Nuit"));
         assert!(!l.allumees());
@@ -581,6 +696,28 @@ mod tests {
         l.r.normal = None;
         l.r.appareils.clear();
         assert_eq!(l.voulu(), Voulu { secours: [0, 120, 255], ..Default::default() });
+    }
+
+    #[test]
+    fn eteintes_a_la_main_jusqu_a_ce_qu_on_rallume() {
+        let mut l = m();
+        l.r.normal = Some(Effet::Mode("Rainbow".into()));
+        l.tick(Some("Soir"));
+        l.basculer();
+        assert!(!l.allumees());
+        // ni le matin, ni un jeu à fiche, ni le retour d'absence ne les rallument
+        l.tick(Some("Jour"));
+        l.effet_jeu(Some(Effet::Couleur([9, 9, 9])));
+        l.absent = true;
+        l.absent = false;
+        assert!(!l.allumees());
+        l.effet_jeu(None);
+        l.basculer();
+        assert!(l.allumees());
+        // une scène lancée exprès, elle, passe devant
+        l.basculer();
+        l.effet_scene(Some(Effet::Couleur([1, 2, 3])));
+        assert_eq!(l.voulu().tout, Some(Demande::Couleur([1, 2, 3])));
     }
 
     #[test]

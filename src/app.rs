@@ -162,6 +162,9 @@ pub struct App {
     calcul_fini: Option<String>,
     /// rappel du soir dans le HUD jusqu'à cet instant
     rappel_hud: Option<std::time::Instant>,
+    /// LED renvoyées une fois, deux minutes après le démarrage (un logiciel lancé à
+    /// l'ouverture de session, GIGABYTE Control Center par exemple, a pu les changer)
+    renvoi_led: Option<std::time::Instant>,
 }
 
 impl App {
@@ -171,6 +174,7 @@ impl App {
     }
 
     pub fn new(ctx: &egui::Context, test: bool) -> Self {
+        crate::journal::cause(tr!("démarrage du Centre"));
         let mut r: Reglages = crate::stockage::charger("centre");
         raccourcis::completer(&mut r.raccourcis);
         // tests : toujours en français (les textes attendus sont les clés)
@@ -232,6 +236,7 @@ impl App {
             micro_absent: false,
             calcul_fini: None,
             rappel_hud: None,
+            renvoi_led: (!test).then(|| std::time::Instant::now() + Duration::from_secs(120)),
         };
         a.jeux.importer(&a.ecran.r.profils.clone(), &a.son.moteur.reglages.profils.clone(), &a.hud.r.jeux.clone(), &a.hud.r.exclus.clone());
         a.distribuer();
@@ -278,7 +283,8 @@ impl App {
 
     /// Action d'un raccourci global. Renvoie le texte du toast.
     pub fn raccourci(&mut self, i: usize) -> Option<String> {
-        let act = self.r.raccourcis.get(i)?.0;
+        let (act, touche) = self.r.raccourcis.get(i)?.clone();
+        crate::journal::cause(socle::i18n::keys(&touche));
         Some(match act {
             Act::Panneau => return None, // géré par la boucle de fenêtre
             Act::EcranSuivant => self.ecran.suivant(),
@@ -301,6 +307,7 @@ impl App {
 
     /// Tout à la normale : écran, résolution, alimentation, micro, scène, LED.
     pub fn urgence(&mut self) -> String {
+        crate::journal::cause(tr!("urgence"));
         if let Some(i) = self.scenes.active {
             self.basculer_scene(i);
         }
@@ -437,6 +444,7 @@ impl App {
     }
 
     pub fn menu(&mut self, id: u32) -> Option<String> {
+        crate::journal::cause(tr!("menu de l'icône"));
         Some(match id {
             menu::URGENCE => self.urgence(),
             menu::SORTIE => self.son.sortie_suivante(),
@@ -539,6 +547,7 @@ impl App {
     }
 
     pub fn premier_plan(&mut self, pid: u32, exe: String, hwnd: isize) -> Option<String> {
+        crate::journal::cause(tr!("premier plan : {exe}", exe = tray::cle(&exe)));
         if let Some(f) = self.jeux.premier_plan(pid, &exe) {
             if !f.affichage.is_empty() {
                 if let Err(e) = self.affichage.appliquer(&f.affichage) {
@@ -580,6 +589,7 @@ impl App {
 
     /// Commande de la ligne de commande (instance unique ou relais). (code, texte).
     pub fn args(&mut self, args: &[String]) -> (i32, String) {
+        crate::journal::cause(tr!("commande {a}", a = args.iter().filter(|a| a.starts_with("--")).take(2).cloned().collect::<Vec<_>>().join(" ")));
         let r = crate::cli::executer(self, args);
         self.maj_tray();
         r
@@ -601,12 +611,38 @@ impl App {
         if t.is_some_and(|d| d > Duration::from_secs(30)) || t.is_none() {
             t = Some(Duration::from_secs(30));
         }
-        // LED : suivent le niveau de l'écran (s'il tombe juste sur un niveau)
-        let n = self.ecran.niveau_actuel().and_then(|i| self.ecran.r.niveaux.get(i)).map(|n| n.nom.clone());
-        self.led.tick(n.as_deref());
+        // LED : suivent le niveau de l'écran, automatique ou choisi (sans profil de jeu ni
+        // scène, qui ont leur propre réglage de LED)
+        let n = self.ecran.niveau_de_fond();
+        self.led.fondu = Duration::from_millis(self.ecran.r.fondu_ms as u64);
+        if self.renvoi_led.is_some_and(|r| std::time::Instant::now() >= r) {
+            self.renvoi_led = None;
+            self.led.renvoyer();
+        }
+        if let Some(d) = self.led.tick(n.as_deref()) {
+            t = t.map(|t| t.min(d));
+        }
         self.maj_tray();
         self.noter_a_retablir();
+        crate::journal::oublier();
         t
+    }
+
+    /// Le système a peut-être remis l'écran ou les LED à zéro : sortie de veille, écran
+    /// rallumé, affichage changé. On vérifie et on remet l'état voulu, rien d'autre.
+    pub fn systeme(&mut self, quoi: tray::Systeme) {
+        crate::journal::cause(match quoi {
+            tray::Systeme::Veille => tr!("sortie de veille"),
+            tray::Systeme::EcranAllume => tr!("écran rallumé"),
+            tray::Systeme::Affichage => tr!("affichage changé"),
+        });
+        if quoi == tray::Systeme::Affichage {
+            self.ecran.reappliquer();
+        }
+        self.ecran.verifier_bientot();
+        if quoi == tray::Systeme::Veille {
+            self.led.renvoyer();
+        }
     }
 
     pub fn flush(&mut self) {
@@ -640,7 +676,6 @@ impl App {
     }
 
     pub fn on_hide(&mut self) {
-        self.ecran.fin_apercu();
         self.flush();
     }
 
@@ -654,11 +689,12 @@ impl App {
         self.micro.urgence();
         self.presence.ecrire(true);
         self.flush();
+        // en fondu, puis rétroéclairage d'origine remis tout de suite (le thread DDC ne survit
+        // pas à la sortie)
+        self.ecran.quitter();
         if !socle::testmode::enabled() {
-            // rétroéclairage d'origine remis tout de suite (le thread DDC ne survit pas à la sortie)
             ecran::ecran::urgence();
         }
-        self.ecran.quitter();
         self.hud.arreter();
         self.led.quitter();
         let _ = std::fs::remove_file(crate::stockage::dossier().join("a-retablir.json"));
@@ -684,6 +720,10 @@ impl App {
     }
 
     pub fn session(&mut self, verrou: bool) -> Option<String> {
+        crate::journal::cause(if verrou { tr!("session verrouillée") } else { tr!("session déverrouillée") });
+        if !verrou {
+            self.ecran.verifier_bientot();
+        }
         let a = self.presence.session(verrou);
         self.appliquer_presence(a);
         None
@@ -694,6 +734,7 @@ impl App {
         for a in actions {
             match a {
                 presence::Action::Partir => {
+                    crate::journal::cause(tr!("absence"));
                     self.led.absent = self.presence.r.absent_led;
                     if self.presence.r.absent_micro && !self.micro.est_coupe() {
                         self.micro.couper(true);
@@ -701,6 +742,7 @@ impl App {
                     }
                 }
                 presence::Action::Revenir => {
+                    crate::journal::cause(tr!("retour d'absence"));
                     self.led.absent = false;
                     if std::mem::take(&mut self.micro_absent) {
                         self.micro.couper(false);
@@ -721,6 +763,7 @@ impl App {
                     }
                 }
                 presence::Action::IaDebut => {
+                    crate::journal::cause(tr!("calcul d'IA"));
                     if let Some(i) = self.scenes.trouver("ia").filter(|_| self.scenes.active.is_none()) {
                         self.basculer_scene(i);
                     } else {
@@ -728,6 +771,7 @@ impl App {
                     }
                 }
                 presence::Action::IaFin(d) => {
+                    crate::journal::cause(tr!("calcul d'IA fini"));
                     let m = tr!("Calcul d'IA terminé, après {d}", d = duree(d));
                     if self.presence.ia_auto {
                         if let Some(i) = self.scenes.trouver("ia").filter(|i| self.scenes.active == Some(*i)) {
@@ -739,6 +783,7 @@ impl App {
                     self.calcul_fini = Some(m);
                 }
                 presence::Action::Rappel(t, sursis) => {
+                    crate::journal::cause(tr!("rappel du soir"));
                     rappel::montrer(&t, sursis);
                     if self.presence.r.baisse > 0 {
                         self.ecran.pas(-self.presence.r.baisse);
@@ -766,6 +811,7 @@ impl App {
     /// Rituel du soir : scène Dodo (état enregistré, applis du soir fermées, écran Grotte, LED
     /// éteintes, veille à la fin de la vidéo), plus de rappel ce soir.
     pub fn rituel(&mut self) -> String {
+        crate::journal::cause(tr!("rituel du soir"));
         self.presence.rituel_fait();
         rappel::cacher();
         let Some(i) = self.scenes.trouver("dodo") else { return String::new() };
@@ -812,6 +858,7 @@ impl App {
     }
 
     fn commande(&mut self, id: &str, ctx: &egui::Context) {
+        crate::journal::cause("Ctrl+K");
         match self.hab.executer(ctx, id) {
             Some(socle::theme::Retour::OuvrirApparence) => return self.ouvrir_onglet(Onglet::Reglages),
             Some(socle::theme::Retour::Fait) => return,
@@ -1031,7 +1078,12 @@ impl App {
             Onglet::Accueil => {}
             Onglet::Ecran => self.ecran.ui(ui, pal),
             Onglet::Son => self.son.ui(ui, pal),
-            Onglet::Micro => self.micro.ui(ui, pal),
+            Onglet::Micro => {
+                self.micro.ui(ui, pal);
+                if self.presence.ui_micro(ui) {
+                    self.presence.flush();
+                }
+            }
             Onglet::Jeu => {
                 dessin::section(ui, |ui| self.boutons_scenes(ui, pal, true));
                 dessin::section(ui, |ui| {
@@ -1355,7 +1407,7 @@ impl App {
             }
         }
         ui.painter().text(pos2(ex.left() + 38.0, ex.center().y), Align2::LEFT_CENTER, if allume { tr!("Tout éteindre") } else { tr!("Rallumer") }, dessin::f(13.0), p.text);
-        if re.on_hover_text(tr!("Ctrl+Alt+L, jusqu'au prochain niveau de l'écran")).clicked() {
+        if re.on_hover_text(tr!("Ctrl+Alt+L : éteintes jusqu'à ce que vous les rallumiez")).clicked() {
             t = Some(self.led.basculer());
         }
         dessin::ligne(ui, pos2(led.left() + 24.0, led.bottom() - 26.0), self.led.noms_appareils(), dessin::f(12.5), p.muted, led.width() - 48.0);

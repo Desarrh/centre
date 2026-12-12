@@ -1,5 +1,5 @@
 @nom = English
-# Centre : textes anglais écrits à la main (clé = texte français).
+# Control : textes anglais écrits à la main (clé = texte français).
 
 # --- onglets et panneau ---
 Accueil = Home
@@ -20,7 +20,7 @@ Fermer le panneau = Close the panel
 Molette sur l'icône : volume général = Scroll on the tray icon: master volume
 Palette de commandes (Ctrl+K) = Command palette (Ctrl+K)
 Aide (F1) = Help (F1)
-Quitter le Centre (tout revient à la normale) = Quit Centre (everything goes back to normal)
+Quitter Control (tout revient à la normale) = Quit Control (everything goes back to normal)
 Ouvrir l'onglet = Open this tab
 GÉNÉRAL = GENERAL
 Démarrer avec Windows = Start with Windows
@@ -32,17 +32,17 @@ Réglages repris de : {a} = Settings imported from: {a}
 Audio indisponible : {e} = Audio unavailable: {e}
 
 # --- menu de l'icône, infobulle ---
-Ouvrir le Centre = Open Centre
+Ouvrir Control = Open Control
 Sortie audio suivante = Next audio output
 Micro coupé = Mic muted
 micro coupé = mic muted
 Afficher ou masquer le HUD = Show or hide the HUD
 Urgence : tout remettre à la normale = Panic: put everything back to normal
-Quitter le Centre = Quit Centre
+Quitter Control = Quit Control
 Tout est remis à la normale = Everything is back to normal
 
 # --- raccourcis ---
-Ouvrir ou fermer le Centre = Open or close Centre
+Ouvrir ou fermer Control = Open or close Control
 Écran : niveau suivant = Screen: next level
 Écran : plus lumineux = Screen: brighter
 Écran : plus sombre = Screen: dimmer
@@ -166,7 +166,7 @@ Repli = Fallback
 Aucune = None
 Rétablir le son = Unmute
 Couper le son = Mute
-Réglages remis comme avant le dernier arrêt du Centre = Settings restored to how they were before Centre last stopped
+Réglages remis comme avant le dernier arrêt de Control = Settings restored to how they were before Control last stopped
 
 # --- habillage (0.5.0) : accueil et réglages
 APPARENCE = APPEARANCE
@@ -228,7 +228,7 @@ Tant que = While
 Terminer : tout revient comme avant = End: everything goes back
 Toujours sur = Always on
 Un exe par ligne = One exe per line
-Watercooling, pilote du Centre ; ses ventilateurs suivent la pompe. Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement. = Liquid cooler, Centre's own driver; its fans follow the pump. Colour only, like GIGABYTE Control Center. Close GIGABYTE Control Center: both would fight over the pump. Applied at the next launch.
+Watercooling, pilote de Control ; ses ventilateurs suivent la pompe. Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement. = Liquid cooler, Control's own driver; its fans follow the pump. Colour only, like GIGABYTE Control Center. Close GIGABYTE Control Center: both would fight over the pump. Applied at the next launch.
 sans fiche = no profile
 Écran allumé aussi = Screen on too
 Écran éteint après = Screen off after
@@ -245,7 +245,7 @@ remis à zéro par Windows ou le pilote : réappliqué = reset by Windows or the
 onglet Écran = Screen tab
 écran = screen
 commande {a} = command {a}
-démarrage du Centre = Centre start
+démarrage de Control = Control start
 menu de l'icône = tray menu
 panneau = panel
 premier plan : {exe} = foreground: {exe}

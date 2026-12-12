@@ -1,4 +1,4 @@
-# Centre, module energie : anglais écrit à la main (clé = texte français).
+# Control, module energie : anglais écrit à la main (clé = texte français).
 Plan d'alimentation introuvable : {p} = Power plan not found: {p}
 Plan d'alimentation déjà actif : {n} = Power plan already active: {n}
 Plan d'alimentation non activé : {e} = Couldn't switch power plan: {e}

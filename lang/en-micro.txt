@@ -1,4 +1,4 @@
-# Centre, module micro : anglais écrit à la main (clé = texte français).
+# Control, module micro : anglais écrit à la main (clé = texte français).
 Micro = Microphone
 Micro actif = Mic on
 Micro ouvert = Mic open

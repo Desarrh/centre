@@ -131,7 +131,7 @@ fn base(hwnd: HWND) -> NOTIFYICONDATAW {
 
 fn tip() -> String {
     let t = TIP.lock().map(|t| t.clone()).unwrap_or_default();
-    if t.is_empty() { "Centre".into() } else { t }
+    if t.is_empty() { "Control".into() } else { t }
 }
 
 fn icon(hwnd: HWND, add: bool) {
@@ -460,7 +460,7 @@ pub fn start(sink: Sink) {
             RegisterClassW(&wc);
             // fenêtre jamais affichée (une fenêtre « message-only » ne reçoit ni TaskbarCreated
             // ni WM_DISPLAYCHANGE)
-            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Centre").as_ptr(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
+            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, class.as_ptr(), wide("Control").as_ptr(), WS_POPUP, 0, 0, 0, 0, std::ptr::null_mut(), std::ptr::null_mut(), inst, std::ptr::null());
             if hwnd.is_null() {
                 return;
             }
@@ -588,6 +588,38 @@ pub fn autostart(on: bool) {
     }
 }
 
+/// Renommage Centre → Control : la valeur Run « Centre » (nom gardé) qui lance encore l'ancien
+/// `Centre.exe` est réécrite vers l'exe courant. Rien si elle n'existe pas ou vise autre chose.
+pub fn migrer_run() {
+    use windows_sys::Win32::System::Registry::*;
+    let Ok(exe) = std::env::current_exe() else { return };
+    let name = wide("Centre");
+    let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    let mut buf = [0u16; 1024];
+    let mut n = (buf.len() * 2) as u32;
+    let lu = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut n) } == 0;
+    if !lu {
+        return;
+    }
+    let v = String::from_utf16_lossy(&buf[..(n as usize / 2).saturating_sub(1)]);
+    if !run_a_migrer(&v, &exe) {
+        return;
+    }
+    let Some(h) = cle_run() else { return };
+    let nv = wide(&format!("\"{}\" --demarrage", exe.display()));
+    unsafe {
+        RegSetValueExW(h, name.as_ptr(), 0, REG_SZ, nv.as_ptr() as *const u8, (nv.len() * 2) as u32);
+        RegCloseKey(h);
+    }
+}
+
+/// La commande Run vise-t-elle l'ancien `Centre.exe`, alors que l'exe courant est un autre ?
+fn run_a_migrer(commande: &str, exe: &std::path::Path) -> bool {
+    let c = commande.to_lowercase();
+    let cible = c.trim_start_matches('"').split(".exe").next().unwrap_or("").to_string() + ".exe";
+    cible.ends_with("\\centre.exe") && !cible.eq_ignore_ascii_case(&exe.display().to_string())
+}
+
 /// Chemin de l'exe d'un processus.
 pub fn exe_of(pid: u32) -> Option<String> {
     use windows_sys::Win32::System::Threading::*;
@@ -638,4 +670,16 @@ pub fn eteindre_ecran() {
 pub fn cle(exe: &str) -> String {
     let nom = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_lowercase();
     nom.strip_suffix(".exe").unwrap_or(&nom).to_string()
+}
+
+#[cfg(test)]
+mod tests_run {
+    #[test]
+    fn run_renomme() {
+        let exe = std::path::Path::new(r"C:\Dev\centre\dist\Control.exe");
+        assert!(super::run_a_migrer(r#""C:\Dev\centre\dist\Centre.exe" --demarrage"#, exe));
+        assert!(!super::run_a_migrer(r#""C:\Dev\centre\dist\Control.exe" --demarrage"#, exe));
+        assert!(!super::run_a_migrer(r#""C:\Autre\Truc.exe""#, exe));
+        assert!(!super::run_a_migrer(r#""C:\Dev\centre\dist\Centre.exe" --demarrage"#, std::path::Path::new(r"C:\Dev\centre\dist\Centre.exe")));
+    }
 }

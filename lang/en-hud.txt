@@ -1,4 +1,4 @@
-# Centre, module hud : anglais écrit à la main (clé = texte français).
+# Control, module hud : anglais écrit à la main (clé = texte français).
 HUD masqué = HUD hidden
 HUD automatique = HUD automatic
 {n} i/s = {n} fps

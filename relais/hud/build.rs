@@ -4,9 +4,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../../assets/relais-hud.ico")
-            .set("FileDescription", "Hud (Centre)")
+            .set("FileDescription", "Hud (Control)")
             .set("HudCli", "basculer,afficher,masquer,quitter")
-            .set("ProductName", "Centre")
+            .set("ProductName", "Control")
             .set("OriginalFilename", "Hud.exe")
             .set("CompanyName", "Desarrh")
             .set("LegalCopyright", "GPL-3.0-or-later");

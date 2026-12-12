@@ -10,20 +10,20 @@ use crate::app::{App, Onglet};
 use crate::{ecran, son};
 use socle::tr;
 
-pub const AIDE: &str = "Centre.exe --scene <jeu|film|dodo|travail|ia>   (deuxième appel : fin de la scène)
-Centre.exe --urgence                     (tout remettre à la normale)
-Centre.exe --quitter                     (fermer le Centre, tout revient à la normale)
-Centre.exe --rituel                      (rituel du soir : scène Dodo)
-Centre.exe --micro <basculer|couper|activer>
-Centre.exe --hud <basculer|afficher|masquer>
-Centre.exe --led <off|on|#RRGGBB|mode:<nom>>
-Centre.exe --onglet <accueil|ecran|son|micro|jeu|affichage|energie|led|reglages>
-Centre.exe --niveau <jour|soir|nuit|grotte|suivant|+5|-5|20>
-Centre.exe --sortie suivante|<nom>   --volume <app|general> <0-100|+5|-5>   --muet <app|general>
-Centre.exe --mode <2560x1440@144|retablir>
-Centre.exe --alimentation <nom|retablir>   --veille-dans <minutes>   --veille-fin-video   --annuler-veille
-Centre.exe --anti-veille <minutes|non>
-Centre.exe --etat --json
+pub const AIDE: &str = "Control.exe --scene <jeu|film|dodo|travail|ia>   (deuxième appel : fin de la scène)
+Control.exe --urgence                     (tout remettre à la normale)
+Control.exe --quitter                     (fermer Control, tout revient à la normale)
+Control.exe --rituel                      (rituel du soir : scène Dodo)
+Control.exe --micro <basculer|couper|activer>
+Control.exe --hud <basculer|afficher|masquer>
+Control.exe --led <off|on|#RRGGBB|mode:<nom>>
+Control.exe --onglet <accueil|ecran|son|micro|jeu|affichage|energie|led|reglages>
+Control.exe --niveau <jour|soir|nuit|grotte|suivant|+5|-5|20>
+Control.exe --sortie suivante|<nom>   --volume <app|general> <0-100|+5|-5>   --muet <app|general>
+Control.exe --mode <2560x1440@144|retablir>
+Control.exe --alimentation <nom|retablir>   --veille-dans <minutes>   --veille-fin-video   --annuler-veille
+Control.exe --anti-veille <minutes|non>
+Control.exe --etat --json
 Anciens noms (relais) : Penombre.exe, Mixeur.exe et Hud.exe gardent leurs commandes.";
 
 /// Sépare `--de <appli>` (relais) du reste des arguments.

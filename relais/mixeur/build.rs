@@ -4,9 +4,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("../../assets/relais-mixeur.ico")
-            .set("FileDescription", "Mixeur (Centre)")
+            .set("FileDescription", "Mixeur (Control)")
             .set("MixeurCli", "sortie volume muet profil etat")
-            .set("ProductName", "Centre")
+            .set("ProductName", "Control")
             .set("OriginalFilename", "Mixeur.exe")
             .set("CompanyName", "Desarrh")
             .set("LegalCopyright", "GPL-3.0-or-later");

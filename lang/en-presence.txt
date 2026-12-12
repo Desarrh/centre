@@ -1,4 +1,4 @@
-# Centre, présence (absent, calcul d'IA, rituel du soir) : textes anglais écrits à la main.
+# Control, présence (absent, calcul d'IA, rituel du soir) : textes anglais écrits à la main.
 
 # --- Je reviens ---
 JE REVIENS = BE RIGHT BACK
@@ -7,7 +7,7 @@ Absent après = Away after
 sans clavier ni souris ; écran éteint après = without keyboard or mouse; screen off after
 Pause des médias = Pause media
 LED tamisées = Dimmed LEDs
-Jamais pendant un jeu ou une vidéo en plein écran. Au retour, tout reprend ; la lecture ne repart que si le Centre l'avait mise en pause. = Never during a full-screen game or video. When you come back, everything resumes; playback only restarts if Centre paused it.
+Jamais pendant un jeu ou une vidéo en plein écran. Au retour, tout reprend ; la lecture ne repart que si Control l'avait mise en pause. = Never during a full-screen game or video. When you come back, everything resumes; playback only restarts if Control paused it.
 absent = away
 
 # --- calcul d'IA ---

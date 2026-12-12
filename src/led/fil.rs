@@ -312,7 +312,7 @@ impl Fil {
         if v.get(..4).is_none_or(|v| u32::from_le_bytes(v.try_into().unwrap()) < sdk::PROTO) {
             return Err(socle::tr!("OpenRGB trop ancien (il faut la 0.7 ou plus)").into());
         }
-        sdk::ecrire(&mut c.s, 0, sdk::NOM_CLIENT, b"Centre\0").map_err(|e| e.to_string())?;
+        sdk::ecrire(&mut c.s, 0, sdk::NOM_CLIENT, b"Control\0").map_err(|e| e.to_string())?;
         c.relire()?;
         Ok(c)
     }

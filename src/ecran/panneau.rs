@@ -425,7 +425,7 @@ impl Module {
     }
 
     pub fn premier_plan(&mut self, exe: String, hwnd: isize) {
-        if cle_exe(&exe) == "centre" {
+        if matches!(cle_exe(&exe).as_str(), "centre" | "control") {
             return; // notre panneau ne compte pas
         }
         self.plein = tray::plein_ecran(hwnd);

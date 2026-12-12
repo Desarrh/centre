@@ -50,7 +50,15 @@ pub fn nom_exe(chemin: &str) -> &str {
 /// Règle d'affichage automatique (pure, testée).
 pub fn est_jeu(p: &Premier, dossiers: &[String], jeux: &[String], exclus: &[String], plein_ecran_auto: bool) -> bool {
     let nom = nom_exe(&p.exe);
-    if exclus.iter().any(|e| e == nom) || p.exe.starts_with("c:\\windows\\") {
+    // applis renommées : l'exclusion enregistrée sous l'ancien nom vaut pour le nouveau
+    let ancien = match nom {
+        "files.exe" => "explorateur.exe",
+        "viewer.exe" => "lecteur-universel.exe",
+        "lookout.exe" => "vigie.exe",
+        "launcher.exe" => "lanceur.exe",
+        _ => nom,
+    };
+    if exclus.iter().any(|e| e == nom || e == ancien) || p.exe.starts_with("c:\\windows\\") {
         return false;
     }
     jeux.iter().any(|j| j == nom) || dossiers.iter().any(|d| p.exe.starts_with(d.as_str())) || (plein_ecran_auto && p.plein_ecran)

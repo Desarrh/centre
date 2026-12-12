@@ -12,7 +12,7 @@ use socle::tr;
 use socle::ui::Command;
 use std::time::Duration;
 
-pub static UPDATER: socle::update::Updater = socle::update::Updater { repo: "Desarrh/centre", current: env!("CARGO_PKG_VERSION"), asset_suffix: "windows-x64.zip", exe_name: Some("Centre.exe") };
+pub static UPDATER: socle::update::Updater = socle::update::Updater { repo: "Desarrh/control", current: env!("CARGO_PKG_VERSION"), asset_suffix: "windows-x64.zip", exe_name: Some("Control.exe") };
 
 pub const LARGEUR: f32 = 1600.0;
 pub const HAUTEUR: f32 = 1000.0;
@@ -178,7 +178,7 @@ impl App {
     }
 
     pub fn new(ctx: &egui::Context, test: bool) -> Self {
-        crate::journal::cause(tr!("démarrage du Centre"));
+        crate::journal::cause(tr!("démarrage de Control"));
         let mut r: Reglages = crate::stockage::charger("centre");
         raccourcis::completer(&mut r.raccourcis);
         // anciens raccourcis tapés à la main (≤ 0.7.0) : écrits comme l'éditeur du socle
@@ -197,9 +197,12 @@ impl App {
         let mut hab = Habillage::new(ctx, identite::CENTRE, r.apparence.clone(), theme::system_dark(ctx));
         if test {
             // règle n° 0 : jamais le cache des fonds, les thèmes ni le niveau d'écran de la vraie appli
-            hab.set_dossier_cache("CentreTest");
+            hab.set_dossier_cache("ControlTest");
             hab.set_dossier_socle(crate::stockage::dossier().join("Socle"));
             hab.set_fichier_centre(ecran::model::fichier_niveau());
+        } else if crate::stockage::app() != crate::stockage::NOUVEAU {
+            // ancien nom gardé pour cette session (Centre tourne encore ou copie échouée)
+            hab.set_dossier_cache(crate::stockage::app());
         }
         let pal = *hab.palette();
         // règle n° 0 : en mode test, jamais le vrai écran ni le vrai son
@@ -477,7 +480,7 @@ impl App {
 
     /// Menu de l'icône et infobulle, refaits quand l'état change.
     pub fn maj_tray(&mut self) {
-        let mut m = vec![tray::Item::new(menu::OUVRIR, tr!("Ouvrir le Centre")), tray::Item::sep()];
+        let mut m = vec![tray::Item::new(menu::OUVRIR, tr!("Ouvrir Control")), tray::Item::sep()];
         let actuel = self.ecran.niveau_actuel();
         for (i, n) in self.ecran.r.niveaux.iter().enumerate() {
             m.push(tray::Item::new(menu::NIVEAU + i as u32, ecran::panneau::nom_niveau(&n.nom)).coche(actuel == Some(i)));
@@ -493,9 +496,9 @@ impl App {
         m.push(tray::Item::new(menu::LED, tr!("LED allumées")).coche(self.led.allumees()));
         m.push(tray::Item::sep());
         m.push(tray::Item::new(menu::URGENCE, tr!("Urgence : tout remettre à la normale")));
-        m.push(tray::Item::new(menu::QUITTER, tr!("Quitter le Centre")));
+        m.push(tray::Item::new(menu::QUITTER, tr!("Quitter Control")));
         tray::set_menu(m);
-        let mut tip = format!("Centre — {} · {}", self.ecran.resume(), self.son.resume());
+        let mut tip = format!("Control — {} · {}", self.ecran.resume(), self.son.resume());
         if let Some(i) = self.scenes.active {
             tip.push_str(&format!(" · {}", tr!("scène {s}", s = self.scenes.nom(i))));
         }
@@ -556,7 +559,7 @@ impl App {
             self.affichage.revenir_defaut();
         }
         let _ = std::fs::remove_file(f);
-        avis::info(tr!("Réglages remis comme avant le dernier arrêt du Centre"));
+        avis::info(tr!("Réglages remis comme avant le dernier arrêt de Control"));
     }
 
     pub fn premier_plan(&mut self, pid: u32, exe: String, hwnd: isize) -> Option<String> {
@@ -871,7 +874,7 @@ impl App {
         v.push(Command::new("fermer", tr!("Fermer le panneau")).keys(socle::i18n::keys("Échap")).group(tr!("Fenêtre")));
         v.push(Command::new("molette", tr!("Molette sur l'icône : volume général")).group(tr!("Fenêtre")).enabled(false));
         v.push(Command::new("rituel", tr!("Rituel du soir")).group(tr!("Scènes")));
-        v.push(Command::new("quitter", tr!("Quitter le Centre")).group(tr!("Fenêtre")));
+        v.push(Command::new("quitter", tr!("Quitter Control")).group(tr!("Fenêtre")));
         v
     }
 
@@ -1048,8 +1051,8 @@ impl App {
         let logo = Rect::from_min_size(pos2(col.left() + 18.0, col.top() + 18.0), vec2(34.0, 34.0));
         let tex = logo_texture(ui.ctx(), (logo.width() * ui.ctx().pixels_per_point()).round() as u32);
         ui.painter().image(tex.id(), logo, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-        let nom = ui.painter().text(pos2(logo.right() + 12.0, logo.center().y), Align2::LEFT_CENTER, "Centre", dessin::fd(19.0), pal.text);
-        ui.interact(logo.union(nom), Id::unique("logo"), Sense::hover()).on_hover_text(tr!(socle::i18n::txt::VERSIONS, app = "Centre", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION));
+        let nom = ui.painter().text(pos2(logo.right() + 12.0, logo.center().y), Align2::LEFT_CENTER, "Control", dessin::fd(19.0), pal.text);
+        ui.interact(logo.union(nom), Id::unique("logo"), Sense::hover()).on_hover_text(tr!(socle::i18n::txt::VERSIONS, app = "Control", v = env!("CARGO_PKG_VERSION"), s = socle::VERSION));
         // onglets de hab.ligne() (40 en densité normale), au pas de ligne + 4
         let (ligne, pas) = (self.hab.ligne(), self.hab.ligne() + (4.0 * self.hab.densite()).round());
         let mut y = col.top() + 76.0;
@@ -1090,7 +1093,7 @@ impl App {
                 if icons::button(ui, Icon::Help, 28.0, Look::tool(pal), tr!("Aide (F1)")).clicked() {
                     self.aide = true;
                 }
-                if icons::button(ui, Icon::Power, 28.0, Look::tool(pal), tr!("Quitter le Centre (tout revient à la normale)")).clicked() {
+                if icons::button(ui, Icon::Power, 28.0, Look::tool(pal), tr!("Quitter Control (tout revient à la normale)")).clicked() {
                     self.out.quit = true;
                 }
             });
@@ -1515,7 +1518,7 @@ impl App {
             // éditeur commun (socle) : clic puis touches, conflits avec les autres applis signalés ;
             // pendant la saisie, les raccourcis globaux du Centre sont suspendus (voir `frame`)
             let mut liste = raccourcis::entrees(&self.r.raccourcis);
-            if let Some(i) = socle::ui::raccourcis::editeur(ui, pal, raccourcis::id_editeur(), "Centre", &mut liste) {
+            if let Some(i) = socle::ui::raccourcis::editeur(ui, pal, raccourcis::id_editeur(), "Control", &mut liste) {
                 let t = liste[i].raccourci.map(|r| r.texte()).unwrap_or_default();
                 match raccourcis::parse(&t) {
                     Some(_) => {
@@ -1652,7 +1655,9 @@ fn photo_bilan() {
         if std::fs::read_to_string(&marque).is_ok_and(|t| t.trim() == jour) {
             return;
         }
-        let Some(exe) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.parent()?.join(r"bilan\dist\Bilan.exe"))) else { return };
+        // Recap (anciennement Bilan) : nouvel exe d'abord, puis l'ancien
+        let Some(dist) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.parent()?.join(r"bilan\dist"))) else { return };
+        let Some(exe) = ["Recap.exe", "Bilan.exe"].iter().map(|n| dist.join(n)).find(|p| p.is_file()) else { return };
         if !std::fs::read(&exe).is_ok_and(|b| b.windows(7).any(|w| w == b"--photo")) {
             return;
         }

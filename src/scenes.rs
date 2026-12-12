@@ -271,12 +271,14 @@ pub mod notifications {
 
 // --- Vigie -------------------------------------------------------------------------------------
 
-/// Vigie à côté des autres apps (`<Dev>\vigie\dist\Vigie.exe`). Absente : rien.
+/// Lookout à côté des autres apps (`<Dev>\vigie\dist\Lookout.exe`, ou l'ancien `Vigie.exe`). Absente : rien.
 pub fn vigie(avant: bool) {
     if socle::testmode::enabled() {
         return; // règle n° 0
     }
-    let Some(exe) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.parent()?.join(r"vigie\dist\Vigie.exe"))).filter(|p| p.is_file()) else { return };
+    // Lookout (anciennement Vigie) : nouvel exe d'abord, puis l'ancien
+    let Some(dist) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.parent()?.join(r"vigie\dist"))) else { return };
+    let Some(exe) = ["Lookout.exe", "Vigie.exe"].iter().map(|n| dist.join(n)).find(|p| p.is_file()) else { return };
     let _ = std::process::Command::new(exe).arg(if avant { "--avant-jeu" } else { "--apres-jeu" }).spawn();
 }
 

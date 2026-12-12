@@ -438,7 +438,7 @@ impl Module {
             if ui.add(egui::Button::selectable(!allume, if allume { tr!("Tout éteindre") } else { tr!("Rallumer") })).on_hover_text(tr!("Ctrl+Alt+L : éteintes jusqu'à ce que vous les rallumiez")).clicked() {
                 self.force = Some(!allume);
             }
-            if ui.add(egui::Button::selectable(self.r.normal.is_none(), tr!("Laisser OpenRGB"))).on_hover_text(tr!("Le Centre ne touche plus aux LED (sauf écran, scènes et jeux) et rend leur état d'avant")).clicked() {
+            if ui.add(egui::Button::selectable(self.r.normal.is_none(), tr!("Laisser OpenRGB"))).on_hover_text(tr!("Control ne touche plus aux LED (sauf écran, scènes et jeux) et rend leur état d'avant")).clicked() {
                 normal = Some(None);
             }
         });
@@ -545,7 +545,7 @@ impl Module {
         if ui.checkbox(&mut self.r.windows, tr!("Éclairage dynamique de Windows")).on_hover_text(tr!("Claviers et souris qu'OpenRGB ne voit pas. Windows ne donne la main qu'à l'appli au premier plan, ou à celle choisie dans Paramètres > Personnalisation > Éclairage dynamique. Pris en compte au prochain lancement.")).changed() {
             sale = true;
         }
-        if ui.checkbox(&mut self.r.pompe, tr!("AORUS WATERFORCE X")).on_hover_text(tr!("Watercooling, pilote du Centre ; ses ventilateurs suivent la pompe. Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement.")).changed() {
+        if ui.checkbox(&mut self.r.pompe, tr!("AORUS WATERFORCE X")).on_hover_text(tr!("Watercooling, pilote de Control ; ses ventilateurs suivent la pompe. Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement.")).changed() {
             sale = true;
         }
         ui.label(muet(tr!("OpenRGB 127.0.0.1:{p} · tâche « {t} »", p = self.r.port, t = self.r.tache)));

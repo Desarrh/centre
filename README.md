@@ -1,12 +1,12 @@
-# Centre
+# Control
 
-**[⬇ Télécharger Centre.exe / Download Centre.exe](https://github.com/Desarrh/centre/releases/latest/download/Centre.exe)** (Windows 10/11, x64, portable)
+**[⬇ Télécharger Control.exe / Download Control.exe](https://github.com/Desarrh/control/releases/latest/download/Control.exe)** (Windows 10/11, x64, portable)
 
 Part of [Copper](https://github.com/Desarrh/copper), a set of small Windows apps · [Control page with screenshots](https://github.com/Desarrh/copper/blob/main/docs/centre.md)
 
-All the PC's hardware settings in one Windows app: one exe in the background, one tray icon, one large panel with tabs. Written in Rust (egui, CPU rendering), French and English (hand-written), portable, no admin rights, ~0 % CPU at rest. The LED tab talks to [OpenRGB](https://openrgb.org)'s SDK server, installed separately.
+Formerly Centre. All the PC's hardware settings in one Windows app: one exe in the background, one tray icon, one large panel with tabs. Written in Rust (egui, CPU rendering), French and English (hand-written), portable, no admin rights, ~0 % CPU at rest. The LED tab talks to [OpenRGB](https://openrgb.org)'s SDK server, installed separately.
 
-Centre replaces three earlier apps and keeps their commands working:
+Control replaces three earlier apps and keeps their commands working:
 
 | Tab | What it does | Was |
 |---|---|---|
@@ -19,9 +19,9 @@ Centre replaces three earlier apps and keeps their commands working:
 | **Away / AI / bedtime** | Pause media, dim LEDs and mute the mic when you leave; full-performance AI scene while you are away (no sleep, priorities, end-of-job notice); bedtime reminders that get more insistent | new |
 | **LEDs** | Every RGB device OpenRGB sees (motherboard, RAM, GPU, ARGB strips, keyboards, mice) plus Windows Dynamic Lighting and its own driver for the GIGABYTE AORUS WATERFORCE X liquid cooler: one color, hardware modes, all off, per device; dim red in the evening and off at night with the screen levels | new |
 
-**Smooth and stable** (v0.7.0): screen levels, scenes and LED colours fade (2 s by default, adjustable, emergency stays instant); nothing changes on hover, only on click; when Windows or the driver resets the screen's gamma (unlock, screen back on, wake, full-screen games), Centre puts the wanted state back. Every screen and LED change is written with its cause to `%APPDATA%\Centre\journal.log`.
+**Smooth and stable** (v0.7.0): screen levels, scenes and LED colours fade (2 s by default, adjustable, emergency stays instant); nothing changes on hover, only on click; when Windows or the driver resets the screen's gamma (unlock, screen back on, wake, full-screen games), Control puts the wanted state back. Every screen and LED change is written with its cause to `%APPDATA%\Control\journal.log`.
 
-**Your look** (v0.8.0): font, text size up to 130 %, compact or airy density, corners, a Night profile that can follow Centre's screen level, and themes shared across your apps (Settings → Appearance, Ctrl+K). Centre publishes its screen level (`jour` / `soir` / `nuit`) in `%LOCALAPPDATA%\Centre\niveau-ecran.txt` for the other apps.
+**Your look** (v0.8.0): font, text size up to 130 %, compact or airy density, corners, a Night profile that can follow Control's screen level, and themes shared across your apps (Settings → Appearance, Ctrl+K). Control publishes its screen level (`jour` / `soir` / `nuit`) in `%LOCALAPPDATA%\Control\niveau-ecran.txt` for the other apps.
 
 **Scenes** apply several settings at once (Gaming, Movie, Bedtime ritual, Work, AI); pressing again ends the scene and puts everything back. **Per-game profiles** gather everything that changes while a game is in front: screen, volumes, resolution, power plan, HUD, LEDs.
 
@@ -32,19 +32,19 @@ Centre replaces three earlier apps and keeps their commands working:
 ## Command line
 
 ```
-Centre.exe --scene <jeu|film|dodo|travail|ia>
-Centre.exe --urgence
-Centre.exe --quitter
-Centre.exe --rituel
-Centre.exe --led <off|on|#RRGGBB|mode:<name>>
-Centre.exe --micro <basculer|couper|activer>
-Centre.exe --hud <basculer|afficher|masquer>
-Centre.exe --mode <2560x1440@144|retablir>
-Centre.exe --alimentation <name|retablir>   --veille-dans <min>   --veille-fin-video   --annuler-veille
-Centre.exe --anti-veille <min|non>
-Centre.exe --etat --json
+Control.exe --scene <jeu|film|dodo|travail|ia>
+Control.exe --urgence
+Control.exe --quitter
+Control.exe --rituel
+Control.exe --led <off|on|#RRGGBB|mode:<name>>
+Control.exe --micro <basculer|couper|activer>
+Control.exe --hud <basculer|afficher|masquer>
+Control.exe --mode <2560x1440@144|retablir>
+Control.exe --alimentation <name|retablir>   --veille-dans <min>   --veille-fin-video   --annuler-veille
+Control.exe --anti-veille <min|non>
+Control.exe --etat --json
 ```
 
-The old executables `Penombre.exe`, `Mixeur.exe` and `Hud.exe` are kept as tiny relays at their old paths: Stream Deck buttons, the launcher and other apps keep calling them with the same arguments, and the relay passes them to Centre.
+The old executables `Penombre.exe`, `Mixeur.exe` and `Hud.exe` are kept as tiny relays at their old paths: Stream Deck buttons, the launcher and other apps keep calling them with the same arguments, and the relay passes them to Control.
 
 License: GPL-3.0-or-later.

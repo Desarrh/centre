@@ -1,4 +1,4 @@
-# Centre, onglet LED : textes anglais écrits à la main (clé = texte français).
+# Control, onglet LED : textes anglais écrits à la main (clé = texte français).
 
 # --- onglet ---
 LED = LEDs
@@ -16,7 +16,7 @@ Tout éteindre = Turn everything off
 Rallumer = Turn back on
 Ctrl+Alt+L : éteintes jusqu'à ce que vous les rallumiez = Ctrl+Alt+L: off until you turn them back on
 Laisser OpenRGB = Leave to OpenRGB
-Le Centre ne touche plus aux LED (sauf écran, scènes et jeux) et rend leur état d'avant = Centre stops touching the LEDs (except for screen levels, scenes and games) and gives back their previous state
+Control ne touche plus aux LED (sauf écran, scènes et jeux) et rend leur état d'avant = Control stops touching the LEDs (except for screen levels, scenes and games) and gives back their previous state
 Modes : = Modes:
 Proposé par {n} appareils ; les autres prennent la couleur choisie = Offered by {n} devices; the others take the chosen color
 Zones : {z} = Zones: {z}
@@ -81,7 +81,7 @@ OpenRGB trop ancien (il faut la 0.7 ou plus) = OpenRGB is too old (0.7 or later 
 OpenRGB non utilisé en mode test = OpenRGB not used in test mode
 {z} : nombre de LED = {z}: number of LEDs
 Rien n'est branché ? Essayez 8, 16, 32… = Nothing plugged in? Try 8, 16, 32…
-Watercooling AORUS WATERFORCE X (pilote du Centre ; ses ventilateurs suivent la pompe) = AORUS WATERFORCE X liquid cooler (Centre's own driver; its fans follow the pump)
+Watercooling AORUS WATERFORCE X (pilote de Control ; ses ventilateurs suivent la pompe) = AORUS WATERFORCE X liquid cooler (Control's own driver; its fans follow the pump)
 Couleur seulement, comme GIGABYTE Control Center. Fermez GIGABYTE Control Center : les deux se disputeraient la pompe. Pris en compte au prochain lancement. = Color only, like GIGABYTE Control Center. Close GIGABYTE Control Center: both would fight over the pump. Applied at the next start.
 
 # --- 0.7 : fondus, journal ---

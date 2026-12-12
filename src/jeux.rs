@@ -145,7 +145,7 @@ impl Module {
     /// si elle en demande et si ce jeu n'est pas déjà en cours.
     pub fn premier_plan(&mut self, pid: u32, exe: &str) -> Option<Fiche> {
         let k = cle(exe);
-        if !matches!(k.as_str(), "centre" | "explorer" | "shellexperiencehost" | "searchhost" | "startmenuexperiencehost") {
+        if !matches!(k.as_str(), "centre" | "control" | "explorer" | "shellexperiencehost" | "searchhost" | "startmenuexperiencehost") {
             self.dernier = k.clone();
         }
         if self.en_cours.iter().any(|e| e.pid == pid) {

@@ -273,7 +273,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         }
         let test = socle::testmode::enabled();
         let attrs = Window::default_attributes()
-            .with_title("Centre")
+            .with_title("Control")
             .with_inner_size(LogicalSize::new(app::LARGEUR as f64, app::HAUTEUR as f64))
             .with_decorations(false)
             .with_resizable(false)
@@ -294,7 +294,7 @@ impl ApplicationHandler<UserEvent> for Runner {
         if !importes.is_empty() {
             avis::ok(socle::tr!("Réglages repris de : {a}", a = importes.join(", ")));
         }
-        if let Some(msg) = socle::crash::pending_toast("Centre", "Centre") {
+        if let Some(msg) = socle::crash::pending_toast(stockage::app(), "Control") {
             avis::erreur(msg);
         }
         if let Ok(o) = std::env::var("CENTRE_ONGLET") {
@@ -509,7 +509,8 @@ fn relancer_detache(args: &[String]) {
 }
 
 fn main() {
-    socle::crash::install(stockage::APP, env!("CARGO_PKG_VERSION"));
+    stockage::init();
+    socle::crash::install(stockage::app(), env!("CARGO_PKG_VERSION"));
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let test = socle::testmode::enabled();
     // relancé par une commande : attendre que la commande ait quitté (elle tenait le mutex)
@@ -537,7 +538,7 @@ fn main() {
             if code == 0 { println!("{texte}") } else { eprintln!("{texte}") }
             if code == 0 && cli::est_son(de.as_deref(), &reste) && !test {
                 // le Centre ouvert relit les volumes mémorisés
-                let _ = socle::instance::start(stockage::APP, &["--recharger-son".into()]);
+                let _ = socle::instance::start(stockage::app(), &["--recharger-son".into()]);
             }
             std::process::exit(code);
         }
@@ -555,7 +556,7 @@ fn main() {
     if test {
         socle::testmode::low_priority();
     } else {
-        match socle::instance::start(stockage::APP, &args) {
+        match socle::instance::start(stockage::app(), &args) {
             socle::instance::Start::Forwarded => {
                 if commande {
                     println!("ok");
@@ -574,6 +575,7 @@ fn main() {
             socle::instance::Start::Primary(i) => instance = Some(i),
             socle::instance::Start::Alone => {}
         }
+        tray::migrer_run();
     }
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().expect("boucle d’événements");
     let proxy = event_loop.create_proxy();

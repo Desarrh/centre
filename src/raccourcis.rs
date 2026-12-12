@@ -40,7 +40,7 @@ impl Act {
 
     pub fn nom(self) -> &'static str {
         match self {
-            Act::Panneau => tr!("Ouvrir ou fermer le Centre"),
+            Act::Panneau => tr!("Ouvrir ou fermer Control"),
             Act::EcranSuivant => tr!("Écran : niveau suivant"),
             Act::EcranPlus => tr!("Écran : plus lumineux"),
             Act::EcranMoins => tr!("Écran : plus sombre"),

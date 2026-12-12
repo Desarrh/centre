@@ -1,11 +1,30 @@
-//! Fichiers du Centre : `%APPDATA%\Centre\<module>.json` (`CENTRE_DIR` pour les essais).
+//! Fichiers de Control : `%APPDATA%\Control\<module>.json` (`CENTRE_DIR` pour les essais).
+//! Ancien nom : Centre (`%APPDATA%\Centre` déplacé au premier démarrage, gardé en `Centre.migre`).
 //! Au premier lancement, les réglages de Pénombre, Mixeur et HUD sont repris tels quels.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::path::PathBuf;
 
-pub const APP: &str = "Centre";
+pub const ANCIEN: &str = "Centre";
+pub const NOUVEAU: &str = "Control";
+static NOM: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Tout au début de `main` : déplace les données de l'ancien nom (hors mode test, sauf
+/// `SOCLE_RENOMMAGE=1`). Le nom renvoyé sert à tout pendant la session.
+pub fn init() -> &'static str {
+    *NOM.get_or_init(|| if !socle::testmode::enabled() || renommage_force() { socle::instance::renommage(ANCIEN, NOUVEAU) } else { NOUVEAU })
+}
+
+fn renommage_force() -> bool {
+    std::env::var_os("SOCLE_RENOMMAGE").is_some_and(|v| v == "1")
+}
+
+/// Nom des dossiers et de l'instance pour cette session : Control (Centre si l'ancien tourne
+/// encore ou si la copie a échoué).
+pub fn app() -> &'static str {
+    NOM.get().copied().unwrap_or(NOUVEAU)
+}
 
 pub fn dossier() -> PathBuf {
     #[cfg(test)]
@@ -14,8 +33,8 @@ pub fn dossier() -> PathBuf {
     match std::env::var_os("CENTRE_DIR") {
         Some(d) => PathBuf::from(d),
         // règle n° 0 : en mode test, jamais les vrais réglages (ni `centre-etat.json`)
-        None if socle::testmode::enabled() => std::env::temp_dir().join("CentreTest"),
-        None => socle::paths::config_dir(APP),
+        None if socle::testmode::enabled() && !renommage_force() => std::env::temp_dir().join("ControlTest"),
+        None => socle::paths::config_dir(app()),
     }
 }
 
@@ -56,4 +75,28 @@ pub fn importer() -> Vec<&'static str> {
         }
     }
     faits
+}
+
+#[cfg(test)]
+mod tests {
+    /// Faux profil : `%APPDATA%\Centre` et `%LOCALAPPDATA%\Centre` → Control, ancien en `.migre`.
+    #[test]
+    fn migration_centre_vers_control() {
+        let t = std::env::temp_dir().join(format!("control-migration-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (roam, local) = (t.join("Roaming"), t.join("Local"));
+        std::fs::create_dir_all(roam.join(super::ANCIEN)).unwrap();
+        std::fs::create_dir_all(local.join(super::ANCIEN)).unwrap();
+        std::fs::write(roam.join(super::ANCIEN).join("ecran.json"), b"{\"a\":1}").unwrap();
+        std::fs::write(roam.join(super::ANCIEN).join("presence.tsv"), b"2026-12-12\t3600\n").unwrap();
+        std::fs::write(local.join(super::ANCIEN).join("niveau-ecran.txt"), b"soir").unwrap();
+        let m = socle::paths::migrer_dans(&[roam.clone(), local.clone()], super::ANCIEN, super::NOUVEAU);
+        assert!(!matches!(m, socle::paths::Migration::Echec(_)));
+        assert_eq!(std::fs::read(roam.join("Control").join("ecran.json")).unwrap(), b"{\"a\":1}");
+        assert_eq!(std::fs::read(roam.join("Control").join("presence.tsv")).unwrap(), b"2026-12-12\t3600\n");
+        assert_eq!(std::fs::read(local.join("Control").join("niveau-ecran.txt")).unwrap(), b"soir");
+        assert!(roam.join("Centre.migre").is_dir() && local.join("Centre.migre").is_dir());
+        assert!(!roam.join("Centre").exists());
+        let _ = std::fs::remove_dir_all(&t);
+    }
 }

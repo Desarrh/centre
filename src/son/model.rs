@@ -274,12 +274,12 @@ mod tests {
         let f = Faux::demo();
         let s = f.sessions().unwrap();
         assert_eq!(trouver_app(&s, "Discord.exe").unwrap().app, "discord");
-        assert_eq!(trouver_app(&s, "valo").unwrap().app, "valorant");
-        assert_eq!(trouver_app(&s, "internet").unwrap().app, "opera");
+        assert_eq!(trouver_app(&s, "star").unwrap().app, "valorant");
+        assert_eq!(trouver_app(&s, "browser").unwrap().app, "opera");
         assert!(trouver_app(&s, "spotify").is_none());
         let o = f.sorties().unwrap();
         assert_eq!(choisir_sortie(&o, "suivante").unwrap().id, "enceintes");
-        assert_eq!(choisir_sortie(&o, "casque").unwrap().id, "casque");
+        assert_eq!(choisir_sortie(&o, "headset").unwrap().id, "casque");
         assert_eq!(choisir_sortie(&o, "realtek").unwrap().id, "enceintes");
         assert_eq!(nom_court("Casque (USB Audio)"), "Casque");
     }

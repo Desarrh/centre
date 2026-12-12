@@ -610,7 +610,7 @@ struct Faux {
 impl Faux {
     fn demo() -> Self {
         let p = |g: &str, n: &str| (g.to_string(), n.to_string());
-        let plans = vec![p(ALIAS[1].1, "Équilibré"), p(ALIAS[0].1, "Performances élevées"), p(ALIAS[2].1, "Économie d'énergie")];
+        let plans = vec![p(ALIAS[1].1, "Balanced"), p(ALIAS[0].1, "High performance"), p(ALIAS[2].1, "Power saver")];
         let e = Etat { actif: plans[0].0.clone(), plans, base: Instant::now(), ecoule: Duration::ZERO, h0: 23 * 3600 + 30 * 60, media: None, procs: vec![], eveils: vec![], alerte: None, clic: false, veilles: 0 };
         Faux { e: std::sync::Arc::new(std::sync::Mutex::new(e)) }
     }
@@ -690,13 +690,13 @@ mod tests {
     fn alias_et_noms() {
         let (mut m, _) = module();
         assert!(m.activer("PERFORMANCES ÉLEVÉES").is_ok());
-        assert_eq!(m.plan_actif().as_deref(), Some("Performances élevées"));
+        assert_eq!(m.plan_actif().as_deref(), Some("High performance"));
         assert!(m.activer("high performance").is_ok());
         assert!(m.activer("equilibre").is_ok());
-        assert_eq!(m.plan_actif().as_deref(), Some("Équilibré"));
+        assert_eq!(m.plan_actif().as_deref(), Some("Balanced"));
         assert!(m.activer("{A1841308-3541-4FAB-BC81-F71556F20B4A}").is_ok());
-        assert_eq!(m.plan_actif().as_deref(), Some("Économie d'énergie"));
-        assert!(m.activer("economie").is_ok());
+        assert_eq!(m.plan_actif().as_deref(), Some("Power saver"));
+        assert!(m.activer("saver").is_ok());
         // alias connu mais plan absent de la machine, ou nom inconnu
         assert!(m.activer("Ultimate Performance").is_err());
         assert!(m.activer("n'importe quoi").is_err());
@@ -710,10 +710,10 @@ mod tests {
         // un second changement garde le tout premier plan
         m.activer("économie d'énergie").unwrap();
         assert!(m.retablir().is_some());
-        assert_eq!(m.plan_actif().as_deref(), Some("Équilibré"));
+        assert_eq!(m.plan_actif().as_deref(), Some("Balanced"));
         assert!(m.retablir().is_none());
         // déjà actif : rien à rétablir
-        m.activer("équilibré").unwrap();
+        m.activer("balanced").unwrap();
         assert!(m.retablir().is_none());
     }
 
@@ -822,10 +822,10 @@ mod tests {
         m.minuterie(10);
         m.anti_veille(None);
         m.urgence();
-        assert_eq!(m.plan_actif().as_deref(), Some("Équilibré"));
+        assert_eq!(m.plan_actif().as_deref(), Some("Balanced"));
         assert!(m.tick().is_none());
         assert_eq!(e.lock().unwrap().eveils.last(), Some(&None));
-        assert_eq!(m.resume(), "Équilibré");
+        assert_eq!(m.resume(), "Balanced");
     }
 
     #[test]
@@ -835,7 +835,7 @@ mod tests {
         assert!(m.cli(&s(&["--alimentation", "balanced"])).unwrap().is_ok());
         assert!(m.cli(&s(&["--alimentation", "économie d'énergie"])).unwrap().is_ok());
         assert!(m.cli(&s(&["--alimentation", "retablir"])).unwrap().is_ok());
-        assert_eq!(m.plan_actif().as_deref(), Some("Équilibré"));
+        assert_eq!(m.plan_actif().as_deref(), Some("Balanced"));
         assert!(m.cli(&s(&["--alimentation", "zzz"])).unwrap().is_err());
         assert!(m.cli(&s(&["--alimentation"])).unwrap().is_err());
         assert!(m.cli(&s(&["--veille-dans", "0"])).unwrap().is_err());

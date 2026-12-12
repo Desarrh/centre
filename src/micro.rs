@@ -331,7 +331,7 @@ pub struct Module {
 impl Module {
     pub fn new(test: bool) -> Self {
         let micros: Box<dyn Micros> = if test {
-            Box::new(Faux::new(&["Micro casque", "Micro webcam"]))
+            Box::new(Faux::new(&["Headset mic", "Webcam mic"]))
         } else {
             match crate::son::audio::wasapi::com() {
                 Ok(()) => Box::new(Win),

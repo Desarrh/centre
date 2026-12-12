@@ -67,16 +67,16 @@ impl Faux {
         let s = |app: &str, nom: &str, v: f32, active: bool| Session { app: app.into(), nom: nom.into(), exe: None, volume: v, muet: false, active };
         Faux(Mutex::new(EtatFaux {
             sessions: vec![
-                s("discord", "Discord", 1.0, true),
-                s("valorant", "VALORANT", 0.9, true),
-                s("opera", "Opera Internet Browser", 0.7, false),
-                s("systeme", "Sons système", 0.5, false),
+                s("discord", "Chat", 1.0, true),
+                s("valorant", "Star Racer", 0.9, true),
+                s("opera", "Web Browser", 0.7, false),
+                s("systeme", "System sounds", 0.5, false),
             ],
             general: 0.42,
             muet: false,
             sorties: vec![
-                Sortie { id: "casque".into(), nom: "Casque (USB Audio)".into(), defaut: true },
-                Sortie { id: "enceintes".into(), nom: "Enceintes (Realtek)".into(), defaut: false },
+                Sortie { id: "casque".into(), nom: "Headset (USB Audio)".into(), defaut: true },
+                Sortie { id: "enceintes".into(), nom: "Speakers (Realtek)".into(), defaut: false },
             ],
         }))
     }
@@ -329,7 +329,7 @@ pub mod wasapi {
                     match out.iter_mut().find(|s| s.app == app) {
                         Some(s) => s.active |= active,
                         None => {
-                            let nom = if systeme { "Sons système".to_string() } else { self.nom(&app, exe.as_deref(), &affiche) };
+                            let nom = if systeme { "System sounds".to_string() } else { self.nom(&app, exe.as_deref(), &affiche) };
                             out.push(Session { app: app.clone(), nom, exe, volume: v, muet: m, active });
                         }
                     }

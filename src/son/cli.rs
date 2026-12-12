@@ -122,13 +122,13 @@ mod tests {
         let f = Faux::demo();
         let p = dossier("cli");
         assert!(est_commande(&a("--etat --json")) && !est_commande(&a("--demarrage")));
-        assert_eq!(run(&a("--sortie suivante"), &f, &p), (0, "Enceintes (Realtek)".into()));
+        assert_eq!(run(&a("--sortie suivante"), &f, &p), (0, "Speakers (Realtek)".into()));
         assert!(f.sorties().unwrap()[1].defaut);
-        assert_eq!(run(&a("--sortie casque"), &f, &p).0, 0);
+        assert_eq!(run(&a("--sortie headset"), &f, &p).0, 0);
         assert!(f.sorties().unwrap()[0].defaut);
         assert_eq!(run(&a("--sortie hdmi"), &f, &p).0, 1);
-        assert_eq!(run(&a("--volume discord 50"), &f, &p), (0, "Discord 50 %".into()));
-        assert_eq!(run(&a("--volume discord -5"), &f, &p), (0, "Discord 45 %".into()));
+        assert_eq!(run(&a("--volume discord 50"), &f, &p), (0, "Chat 50 %".into()));
+        assert_eq!(run(&a("--volume discord -5"), &f, &p), (0, "Chat 45 %".into()));
         let r: Reglages = socle::settings::load_from(&p);
         assert_eq!(r.volumes.get("discord"), Some(&45)); // mémorisé
         assert_eq!(run(&a("--volume general +8"), &f, &p), (0, "général 50 %".into()));
@@ -136,7 +136,7 @@ mod tests {
         assert_eq!(run(&a("--volume discord x"), &f, &p).0, 1);
         assert_eq!(run(&a("--muet valorant"), &f, &p).0, 0);
         assert!(f.sessions().unwrap().iter().any(|s| s.app == "valorant" && s.muet));
-        assert_eq!(run(&a("--muet valorant"), &f, &p).1, "VALORANT rétabli");
+        assert_eq!(run(&a("--muet valorant"), &f, &p).1, "Star Racer rétabli");
         assert_eq!(run(&a("--muet"), &f, &p).0, 1);
     }
 
@@ -152,7 +152,7 @@ mod tests {
         let (code, txt) = run(&a("--etat --json"), &f, &p);
         assert_eq!(code, 0);
         let v: serde_json::Value = serde_json::from_str(&txt).unwrap();
-        assert_eq!(v["sortie"], "Casque (USB Audio)");
+        assert_eq!(v["sortie"], "Headset (USB Audio)");
         assert_eq!(v["volume"], 42);
         assert_eq!(v["apps"].as_array().unwrap().len(), 4);
         assert_eq!(v["apps"][0]["volume"], 80);

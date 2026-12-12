@@ -1,9 +1,9 @@
 // Nom et marqueur CLI de l'ancienne appli : les appelants détectent ce marqueur.
 fn main() {
-    println!("cargo:rerun-if-changed=../../assets/icon.ico");
+    println!("cargo:rerun-if-changed=../../assets/relais-hud.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
-        res.set_icon("../../assets/icon.ico")
+        res.set_icon("../../assets/relais-hud.ico")
             .set("FileDescription", "Hud (Centre)")
             .set("HudCli", "basculer,afficher,masquer,quitter")
             .set("ProductName", "Centre")

@@ -113,9 +113,8 @@ impl Runner {
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
         let mut raw = gfx.egui.take_egui_input(&gfx.window);
         socle::testmode::prepare_input(&mut raw);
-        let mut out = self.ctx.run_ui(raw, |ui| app.frame(ui));
+        let out = self.ctx.run_ui(raw, |ui| app.frame(ui));
         gfx.egui.handle_platform_output(&gfx.window, out.platform_output);
-        app.hab.contour_texte(&self.ctx, &mut out.shapes);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         // textures pas encore envoyées (surface indisponible à l'image d'avant) : on les garde
         let mut delta = self.textures.take().unwrap_or_default();

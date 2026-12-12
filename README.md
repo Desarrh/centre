@@ -2,6 +2,8 @@
 
 **[⬇ Télécharger Centre.exe / Download Centre.exe](https://github.com/Desarrh/centre/releases/latest/download/Centre.exe)** (Windows 10/11, x64, portable)
 
+Part of [Copper](https://github.com/Desarrh/copper), a set of small Windows apps · [Control page with screenshots](https://github.com/Desarrh/copper/blob/main/docs/centre.md)
+
 All the PC's hardware settings in one Windows app: one exe in the background, one tray icon, one large panel with tabs. Written in Rust (egui, CPU rendering), French and English (hand-written), portable, no admin rights, ~0 % CPU at rest. The LED tab talks to [OpenRGB](https://openrgb.org)'s SDK server, installed separately.
 
 Centre replaces three earlier apps and keeps their commands working:
